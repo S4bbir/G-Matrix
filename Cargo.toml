@@ -1,0 +1,48 @@
+[package]
+name = "g-matrix"
+version = "0.1.0"
+edition = "2024"
+description = "G-Matrix: a lightweight control centre for ASUS gaming laptops"
+default-run = "g-matrix"
+
+[lib]
+name = "g_matrix"
+path = "src/lib.rs"
+
+[[bin]]
+name = "g-matrix"
+path = "src/main.rs"
+
+[[bin]]
+name = "gmatrix-cli"
+path = "src/bin/cli.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+nvml-wrapper = "0.13"
+resvg = { version = "0.51.0", default-features = false }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tray-icon = { version = "0.29", default-features = false }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security",
+  "Win32_Graphics_Gdi", "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_Power", "Win32_System_Registry",
+  "Win32_System_Threading", "Win32_System_Shutdown", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
+  "Win32_System_SystemInformation", "Win32_UI_Magnification", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_Performance", "Win32_System_Com", "Win32_System_Services", "Win32_System_ProcessStatus", "Win32_System_LibraryLoader",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[build-dependencies]
+winresource = "0.1"
+
+# Drawing code is very slow without this, also in tests.
+[profile.dev.package."*"]
+opt-level = 2

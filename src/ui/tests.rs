@@ -1,0 +1,277 @@
+//! Drives the real window code without a window: clicks things by name and
+//! checks which commands reach the service. Nothing here touches the laptop.
+use super::*;
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+use g_matrix::{
+    aura::{Effect, Hotkey},
+    config::{Action, Game},
+    fans::{Curve, Fan, Mode},
+    input::{Input, Macro, Step},
+    service::Sample,
+    tuning,
+    visual::Visual,
+};
+use std::sync::mpsc::Receiver;
+
+struct Window {
+    ctx: egui::Context,
+    app: App,
+    inbox: Receiver<Command>,
+    names: Vec<(String, Rect)>,
+    time: f64,
+}
+
+fn laptop() -> Snapshot {
+    let mut s = Snapshot { ready: true, model: "ROG Strix G16 G614PH".into(), mode_supported: true, keyboard: true, ..Default::default() };
+    (s.power_limits, s.gpu_boost, s.gpu_temp_target, s.charge_limit_supported) = (true, true, true, true);
+    s.gpu_mode = Some(GpuMode::Standard);
+    s.overdrive = Some(true);
+    s.boot_sound = Some(false);
+    s.fn_lock = Some(false);
+    s.screen_brightness = Some(50);
+    s.speaker = Some(Default::default());
+    s.boost = Some(false);
+    s.services = vec![("ASUSOptimization", true)];
+    s.history = [Sample { cpu_temp: 60.0, ..Default::default() }; 20].into();
+    s.panel = Some(g_matrix::display::Panel { hz: 240, rates: vec![60, 240], ..Default::default() });
+    s.apps = vec![processes::App { name: "game.exe".into(), pids: vec![1], memory: 1 << 30, on_gpu: true }];
+    for mode in Mode::ALL {
+        for fan in Fan::ALL {
+            s.factory.insert((mode, fan), Curve([20, 20, 25, 30, 45, 50, 95, 95]));
+        }
+    }
+    s.config.games = vec![Game { name: "Quest".into(), launch: "q".into(), path: "q".into(), ..Default::default() }];
+    let step = |down| Step { wait_ms: 5, input: Input::Key(65), down };
+    s.config.macros = vec![Macro { name: "Hi".into(), steps: vec![step(true), step(false)] }];
+    s
+}
+
+impl Window {
+    fn open(page: Page, tab: device::Tab, snapshot: Snapshot) -> Self {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let (service, inbox) = Handle::detached(snapshot);
+        let app = App::with_service(service, None, false, (page, tab));
+        let mut w = Self { ctx, app, inbox, names: vec![], time: 0.0 };
+        (0..3).for_each(|_| w.frame(vec![]));
+        w
+    }
+    fn frame(&mut self, events: Vec<Event>) {
+        self.time += 0.1;
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 1600.0));
+        let input = RawInput { screen_rect: Some(screen), time: Some(self.time), events, focused: true, ..Default::default() };
+        let mut output = self.ctx.run_ui(input, |ui| self.app.draw(ui));
+        if let Some(update) = output.platform_output.accesskit_update.take() {
+            let named = update.nodes.iter().filter_map(|(_, n)| {
+                let b = n.bounds()?;
+                let name = n.label().or(n.value())?.to_string();
+                Some((name, Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))))
+            });
+            self.names = named.collect();
+        }
+        output.drop_without_applying_deltas();
+    }
+    fn at(&self, name: &str) -> Pos2 {
+        let found = self.names.iter().rev().find(|(n, _)| n == name);
+        found.unwrap_or_else(|| panic!("no {name:?} among {:?}", self.names)).1.center()
+    }
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() }
+    }
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![Self::button(from, true)]);
+        for i in 1..=4 {
+            self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 4.0))]);
+        }
+        self.frame(vec![Self::button(to, false)]);
+        self.frame(vec![]);
+    }
+    fn click(&mut self, name: &str) {
+        let at = self.at(name);
+        self.drag(at, at);
+    }
+    fn sent(&self) -> Vec<Command> {
+        self.inbox.try_iter().filter(|c| !matches!(c, Command::ListApps)).collect()
+    }
+    fn only(&self) -> Command {
+        let mut sent = self.sent();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        sent.remove(0)
+    }
+}
+const NONE: device::Tab = device::Tab::Configuration;
+
+#[test]
+fn home_switches_modes_and_navigates() {
+    let mut w = Window::open(Page::Home, NONE, laptop());
+    for (name, id) in [("Silent", tuning::SILENT), ("Turbo", tuning::TURBO), ("Manual", tuning::FIRST_MANUAL), ("Windows\u{ae}", tuning::WINDOWS)] {
+        w.click(name);
+        assert!(matches!(w.only(), Command::SetMode(m) if m == id));
+    }
+    w.click("System Settings");
+    assert_eq!(w.app.page, Page::System);
+    w.click("Back");
+    w.click("Edit Manual Mode");
+    assert_eq!(w.app.page, Page::Manual);
+    w.click("Macros");
+    assert_eq!(w.app.page, Page::Macros);
+}
+
+#[test]
+fn dragging_a_fan_point_and_saving_sends_the_curve() {
+    let mut w = Window::open(Page::Manual, NONE, laptop());
+    // Every fan is on the page at once.
+    for name in ["GPU Fan speed at 60 degrees", "3rd Fan speed at 60 degrees", "Dynamic Boost", "SPL (sustained power)"] {
+        w.at(name);
+    }
+    let from = w.at("CPU Fan speed at 60 degrees");
+    w.drag(from, from - vec2(0.0, 60.0));
+    assert!(w.sent().is_empty(), "nothing is sent before saving");
+    w.click("Save");
+    let Command::SaveProfile(p) = w.only() else { panic!() };
+    let curve = p.tuning.curves[0].expect("the curve is set").0;
+    assert!(curve[3] > 30 && curve.is_sorted(), "{curve:?}");
+    assert_eq!(p.id, tuning::FIRST_MANUAL);
+    w.click("Undo");
+    w.click("Apply");
+    assert!(matches!(w.only(), Command::SetMode(tuning::FIRST_MANUAL)));
+}
+
+#[test]
+fn power_limits_stay_in_order() {
+    let mut w = Window::open(Page::Manual, NONE, laptop());
+    w.click("Set my own processor power limits");
+    let at = w.at("SPL (sustained power)");
+    w.drag(at, at + vec2(400.0, 0.0));
+    w.click("Apply");
+    let sent = w.sent();
+    let [Command::SaveProfile(p), Command::SetMode(_)] = &sent[..] else { panic!("{sent:?}") };
+    let [spl, sppt, fppt] = p.tuning.cpu.unwrap();
+    assert_eq!(spl, *tuning::SUSTAINED.end());
+    assert!(spl <= sppt && sppt <= fppt);
+}
+
+#[test]
+fn switches_send_the_opposite_state() {
+    let mut w = Window::open(Page::System, NONE, laptop());
+    w.click("Panel Overdrive");
+    assert!(matches!(w.only(), Command::SetOverdrive(false)));
+    w.click("Boot Up Sound");
+    assert!(matches!(w.only(), Command::SetBootSound(true)));
+    w.click("Win Key");
+    assert!(matches!(w.only(), Command::SetWindowsKeyLock(true)));
+}
+
+#[test]
+fn risky_actions_ask_first() {
+    let mut w = Window::open(Page::System, device::Tab::Gpu, laptop());
+    for (name, confirm) in [("Eco Mode", "Turn off GPU"), ("Ultimate", "Switch to Ultimate"), ("Stop", "Stop app")] {
+        w.click(name);
+        assert!(w.sent().is_empty(), "{name} must ask");
+        w.click("Cancel");
+        assert!(w.sent().is_empty(), "{name} was cancelled");
+        w.click(name);
+        w.click(confirm);
+        w.only();
+    }
+    let mut w = Window::open(Page::Features, NONE, laptop());
+    w.click("Stop");
+    assert!(w.sent().is_empty());
+    w.click("Stop services");
+    assert!(matches!(w.only(), Command::StopAsusServices));
+}
+
+#[test]
+fn lighting_is_sent_once_after_the_mouse_is_released() {
+    let mut w = Window::open(Page::Aura, NONE, laptop());
+    w.click("Aura Effects");
+    w.click("Rainbow");
+    assert!(matches!(w.only(), Command::SetLighting(l) if l.effect == Effect::Rainbow));
+    let at = w.at("BRIGHTNESS");
+    w.drag(at, at + vec2(600.0, 0.0));
+    assert!(matches!(w.only(), Command::SetLighting(l) if l.brightness == 3));
+}
+
+#[test]
+fn dropdowns_and_presets_work() {
+    let mut w = Window::open(Page::Display, NONE, laptop());
+    w.click("Vivid");
+    assert!(matches!(w.only(), Command::SetVisual(Visual::Vivid)));
+    let mut w = Window::open(Page::Scenario, NONE, laptop());
+    w.click("Turn off the Windows key");
+    assert!(matches!(w.only(), Command::UpdateGame(g) if g.lock_windows_key));
+    let mut w = Window::open(Page::System, device::Tab::Keys, laptop());
+    w.click("Next operating mode");
+    w.click("Mute sound");
+    assert!(matches!(w.only(), Command::SetAction(Hotkey::NextMode, Action::MuteSound)));
+}
+
+/// Presses every control on every page. Skips those that open another program or a file window.
+#[test]
+fn nothing_crashes_when_everything_is_pressed() {
+    let mut pages: Vec<_> = Page::ALL.iter().map(|(p, _)| (*p, NONE)).collect();
+    pages.extend(device::Tab::ALL.iter().map(|(t, _)| (Page::System, *t)));
+    let mut bare = Snapshot { ready: true, ..Default::default() };
+    bare.message = Default::default();
+    // One thread for each group of pages keeps this quick.
+    std::thread::scope(|scope| {
+        for snapshot in [laptop(), bare] {
+            for group in pages.chunks(5) {
+                let snapshot = snapshot.clone();
+                scope.spawn(move || group.iter().for_each(|(page, tab)| press_everything(*page, *tab, &snapshot)));
+            }
+        }
+    });
+}
+
+fn press_everything(page: Page, tab: device::Tab, snapshot: &Snapshot) {
+    let mut w = Window::open(page, tab, snapshot.clone());
+    let names: Vec<String> = w.names.iter().map(|n| n.0.clone()).collect();
+    for name in names.iter().filter(|n| !n.ends_with('\u{2026}') && *n != "Update Center") {
+        (w.app.page, w.app.tab, w.app.question) = (page, tab, None);
+        w.frame(vec![]);
+        if w.names.iter().any(|(n, _)| n == name) {
+            w.click(name);
+        }
+    }
+}
+
+#[test]
+fn polished_pages_send_the_right_commands() {
+    let mut w = Window::open(Page::System, device::Tab::Power, laptop());
+    w.click("Balanced");
+    assert!(matches!(w.only(), Command::SetChargeLimit(80)));
+
+    let mut w = Window::open(Page::System, device::Tab::Audio, laptop());
+    w.click("Mute speaker");
+    assert!(matches!(w.only(), Command::SetVolume(g_matrix::audio::End::Speaker, level) if level.muted));
+
+    w.click("Sound boost");
+    assert!(matches!(w.only(), Command::SetBoost(true)));
+
+    let mut w = Window::open(Page::Library, device::Tab::Audio, laptop());
+    w.click("Play");
+    assert!(matches!(w.only(), Command::Launch(game) if game == "q"));
+
+    let mut w = Window::open(Page::Macros, device::Tab::Audio, laptop());
+    w.click("Record new macro");
+    assert!(matches!(w.only(), Command::StartRecording));
+
+    let mut snapshot = laptop();
+    snapshot.recording = Some(snapshot.config.macros[0].steps.clone());
+    let mut w = Window::open(Page::Macros, device::Tab::Audio, snapshot);
+    w.click("Stop and save");
+    assert!(matches!(w.only(), Command::StopRecording));
+
+    // The pages without anything to show.
+    let mut empty = laptop();
+    empty.config.games.clear();
+    empty.config.macros.clear();
+    empty.speaker = None;
+    for (page, tab, name) in [(Page::Macros, device::Tab::Audio, "Record new macro"), (Page::Library, device::Tab::Audio, "Find Steam and Epic games")] {
+        Window::open(page, tab, empty.clone()).at(name);
+    }
+    Window::open(Page::System, device::Tab::Audio, empty);
+}

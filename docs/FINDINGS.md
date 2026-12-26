@@ -1,0 +1,49 @@
+# Findings
+
+## Sources
+
+- **Armoury Crate installer.** Its app code is encrypted. The encryption was not broken, so that code was not analysed. The layout comes from ASUS's published screenshots.
+- **G-Helper 1.0.0** (an open source .NET program), examined with REA. Firmware numbers and the order of operations come from it. No code was copied.
+- **This laptop,** a ROG Strix G16 G614PH, by read-only queries.
+
+## Firmware
+
+Commands go to `\\.\ATKACPI` with control code `0x22240C`. `DSTS` reads and `DEVS` writes. A reading with bit 16 set means the laptop has that feature. The numbers are in `src/acpi.rs`.
+
+- Choosing a mode reloads factory settings, so the mode is sent first, then fan curves, then power limits.
+- The firmware honours CPU limits only after fan curves have been sent.
+- Reading the operating mode always gives 3 here, whatever was set. It only says the laptop has modes, so G-Matrix remembers the mode it set, until the laptop restarts.
+- Switching to 60 Hz turned panel overdrive off, and 240 Hz did not turn it on again. G-Matrix puts it back.
+- Windows can hold a power mode other than the chosen one, so the chosen one is what must be saved and restored.
+- The keyboard has a second lighting interface, a standard HID LampArray (usage page 0x59): 4 key zones and 4 light bar corners. While an app holds it, the keyboard ignores its own effects. G-Helper was stopped while holding it, which is why G-Matrix's lighting did nothing at first. `lamps.rs` hands it back before every built-in effect.
+- Lighting commands are sent as output reports after an `ASUS Tech.Inc.` greeting, as G-Helper does. The keyboard's answer to the description request matches G-Helper's log.
+- Fn lock reads 3 here: bit 0 is the state. G-Helper notes that some models reverse its meaning. That is not checked here.
+- The laptop accepts a charge limit but does not report it.
+- Ultimate to Standard, and back, needs a restart. Eco needs Standard first.
+
+The keyboard is USB `0B05:19B6`: lighting packets start with `0x5D`, special keys with `0x5A`.
+
+Not present on this laptop: mini-LED, ScreenPad, XG Mobile, camera shutter, status LED, CPU core control.
+
+## Icons and animation
+
+- Icons are SVG drawings made for this app (`src/ui/icons.rs`), rendered with `resvg` at the exact screen size. They are not ASUS's files.
+- Movement is in `src/ui/motion.rs` and stops when "Animation effects" is off in Windows. Usage bars move at about 30 frames a second: at the full 240 Hz the Home page used 12% of a processor core instead of 3%.
+- Fan icons turn in proportion to the real speed, but slower. They and the keyboard preview move only while G-Matrix is in front: 13 to 15% of one core then, 3 to 4% behind other windows.
+- The Audio rings read Windows' own level meters. Nothing is recorded, and reading the microphone's meter does not turn the microphone on.
+- Sound boost is Windows' Loudness Equalization, set per device through the same interface as the Sound control panel, without administrator rights. Measured on the laptop speakers: a -45 dB tone came out 15 dB louder, a -25 dB tone stayed the same. Not confirmed on Bluetooth headphones. Windows' list of active effects says "off" even where the boost works, so it is not used.
+- `assets/laptop.png` is ASUS's product picture of the 2025 Strix G16 (G614) with its lights removed, and `assets/laptop-light.png` shows where they were. The picture belongs to ASUS: ask before publishing the app. Other models show a drawing.
+- Game covers come from Steam's picture folder on this PC, and other games show their program's icon. Nothing is downloaded.
+- The preview shows the colors being sent for effects G-Matrix draws. For effects the keyboard runs itself, and any effect only pointed at, it is an imitation whose timing is estimated.
+
+## Tested
+
+- 58 automated tests: packets, icons, animation, limits, settings, game profiles, read-only mode, and the interface. The interface tests press almost every control on every page (not those that open another program) against a stand-in laptop, and check the commands sent by the main ones.
+- On the laptop: all readings, every page, start in tray, open from tray, close to tray, and the real-time monitor.
+- On the laptop: writing the current overdrive and start-up sound values back unchanged.
+
+- On the laptop, with G-Helper closed (`cargo run --release --example live_test`): Silent, Performance and Turbo (total fan speed 7800, 9000 and 10100 RPM), Windows power mode, screen brightness, 60 and 240 Hz. The keyboard accepted the lighting commands and Windows accepted the color preset; neither can be read back.
+
+## Not tested on real hardware
+
+Really changing fan curves, power limits, GPU clocks, GPU mode, charge limit, Fn lock and lid action; special keys, macro recording and playback, freeing memory, stopping apps and services, and starting with Windows.

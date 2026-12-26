@@ -18,6 +18,8 @@ struct Lamps {
     base: u8,
     /// Where each lamp is, from 0 (left) to 1 (right).
     places: Vec<f32>,
+    /// Which lamps are keys. The rest is the light bar.
+    keys: Vec<bool>,
 }
 
 impl Lamps {
@@ -40,7 +42,8 @@ impl Lamps {
                     Some((number(3), number(19) & 1 == 1))
                 })
                 .collect();
-            return Some(Self { device, base, places: places(&lamps?) });
+            let lamps = lamps?;
+            return Some(Self { device, base, places: places(&lamps), keys: lamps.iter().map(|l| l.1).collect() });
         }
         None
     }
@@ -50,8 +53,9 @@ impl Lamps {
         self.device.set_feature(&[self.base + 6, 0])
     }
 
-    fn show(&self, colors: &Colors) -> Result<()> {
-        update_packets(self.base, &self.places, colors).iter().try_for_each(|p| self.device.set_feature(p))
+    fn show(&self, colors: &Colors, on: [bool; 2]) -> Result<()> {
+        let all: Vec<[u8; 3]> = self.places.iter().zip(&self.keys).map(|(place, keys)| if on[!keys as usize] { color_at(colors, *place) } else { [0; 3] }).collect();
+        update_packets(self.base, &all).iter().try_for_each(|p| self.device.set_feature(p))
     }
 }
 
@@ -77,26 +81,25 @@ fn color_at(colors: &Colors, place: f32) -> [u8; 3] {
     mix(colors[left], colors[left + 1], at - left as f32)
 }
 
-fn update_packets(base: u8, places: &[f32], colors: &Colors) -> Vec<Vec<u8>> {
-    let groups = places.len().div_ceil(BATCH);
-    places
+fn update_packets(base: u8, colors: &[[u8; 3]]) -> Vec<Vec<u8>> {
+    let groups = colors.len().div_ceil(BATCH);
+    colors
         .chunks(BATCH)
         .enumerate()
         .map(|(g, group)| {
             let mut packet = vec![0; LAMP_REPORT];
             // The last report makes the new colors visible.
             packet[..3].copy_from_slice(&[base + 4, group.len() as u8, (g + 1 == groups) as u8]);
-            for (i, place) in group.iter().enumerate() {
+            for (i, color) in group.iter().enumerate() {
                 packet[3 + i * 2..5 + i * 2].copy_from_slice(&((g * BATCH + i) as u16).to_le_bytes());
-                let [r, g, b] = color_at(colors, *place);
-                packet[19 + i * 4..23 + i * 4].copy_from_slice(&[r, g, b, 0xFF]);
+                packet[19 + i * 4..23 + i * 4].copy_from_slice(&[color[0], color[1], color[2], 0xFF]);
             }
             packet
         })
         .collect()
 }
 
-/// The lights under G-Matrix's own control, until `release`.
+/// The lights under GMatrix's own control, until `release`.
 pub struct Canvas {
     lamps: Option<Lamps>,
 }
@@ -115,10 +118,11 @@ impl Canvas {
         }
         Ok(Self { lamps })
     }
-    pub fn show(&self, colors: &Colors) -> Result<()> {
+    /// `on` says whether the keyboard and the other lights may shine.
+    pub fn show(&self, colors: &Colors, on: [bool; 2]) -> Result<()> {
         match &self.lamps {
-            Some(lamps) => lamps.show(colors),
-            None => aura::show(*colors),
+            Some(lamps) => lamps.show(colors, on),
+            None => aura::show(if on[0] { *colors } else { [[0; 3]; 4] }),
         }
     }
 }
@@ -149,11 +153,11 @@ mod tests {
     #[test]
     fn updates_follow_the_hid_layout() {
         let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [9, 8, 7]];
-        let p = update_packets(0, &[0.0, 1.0], &colors);
+        let p = update_packets(0, &[0.0, 1.0].map(|place| color_at(&colors, place)));
         assert_eq!((p.len(), p[0].len()), (1, 51));
         assert_eq!(p[0][..7], [4, 2, 1, 0, 0, 1, 0]);
         assert_eq!(p[0][19..27], [255, 0, 0, 255, 9, 8, 7, 255]);
-        let p = update_packets(64, &[0.0; 10], &colors);
+        let p = update_packets(64, &[[0; 3]; 10]);
         assert_eq!((p[0][..3].to_vec(), p[1][..5].to_vec()), (vec![68, 8, 0], vec![68, 2, 1, 8, 0]));
     }
 }

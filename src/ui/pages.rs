@@ -1,12 +1,11 @@
 use super::{App, Page, Question, device::Tab, home::within, icons::{self, Icon}, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, ComboBox, DragValue, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
-use g_matrix::{
+use gmatrix::{
     art,
     aura::{Effect, Lights},
     config::{Config, Game},
     input::{Input, MAX_STEPS, Step, key_name},
     service::Command,
-    system,
     visual::Visual,
 };
 use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Instant};
@@ -208,7 +207,7 @@ impl App {
             let lit = self.snap.lights != Lights::None;
             let light = self.snap.config.lighting;
             let state = match self.snap.lights {
-                Lights::None => "No light that G-Matrix can control".into(),
+                Lights::None => "No light that GMatrix can control".into(),
                 _ if light.brightness == 0 || light.effect == Effect::Dark => "Light is off".into(),
                 Lights::Level => format!("Backlight  \u{b7}  {}% brightness", light.brightness as u32 * 100 / 3),
                 _ => format!("{}  \u{b7}  {}% brightness", light.effect.name(), light.brightness as u32 * 100 / 3),
@@ -250,7 +249,7 @@ impl App {
                 icons::draw(p, r.left_center() + vec2(42.0, 0.0), 40.0, device_icon(&name), mix(SOFT, TEXT, hot));
                 short(p, r.left_center() + vec2(78.0, -10.0), Align2::LEFT_CENTER, &name, bold(13.5), TEXT, wide - 96.0);
                 text(p, r.left_center() + vec2(78.0, 11.0), Align2::LEFT_CENTER, "Connected", font(12.0), MUTED);
-                response.on_hover_text(format!("USB device {product:04X}. G-Matrix only lists it."));
+                response.on_hover_text(format!("USB device {product:04X}. GMatrix only lists it."));
             }
             ui.add_space(gap - ui.spacing().item_spacing.y);
         }
@@ -261,10 +260,10 @@ impl App {
             return self.lighting(ui);
         }
         ui.label("Click a device to set its lighting effect.");
-        muted(ui, "G-Matrix lights this laptop. Mice, headsets and other keyboards are not supported.");
+        muted(ui, "GMatrix lights this laptop. Mice, headsets and other keyboards are not supported.");
         ui.add_space(10.0);
         if self.snap.lights == Lights::None {
-            muted(ui, "No keyboard light was found that G-Matrix can control.");
+            muted(ui, "No keyboard light was found that GMatrix can control.");
         } else if tiles(ui, &[Tile { icon: Icon::Keyboard, name: "Keyboard and light bar", about: "Set device lighting", on: true }], false, 4).is_some() {
             self.aura_tab = 1;
         }
@@ -633,7 +632,7 @@ impl App {
                 self.send(Command::SetVisual(Visual::ALL[i]));
             }
             ui.add_space(8.0);
-            muted(ui, "These are G-Matrix's own color filters, not ASUS's color profiles. They end when G-Matrix closes.");
+            muted(ui, "These are GMatrix's own color filters, not ASUS's color profiles. They end when GMatrix closes.");
             return;
         }
         let Some(panel) = self.snap.panel.clone() else {
@@ -674,19 +673,22 @@ impl App {
 
     pub(super) fn features(&mut self, ui: &mut Ui) {
         section(ui, "Tools");
-        if toggle_row(ui, "Real-time monitor", "A small window with live readings that stays on top. Clicks pass through it.", self.snap.overlay) {
-            self.send(Command::SetOverlay(!self.snap.overlay));
-        }
         let mut go = |ui: &mut Ui, name: &str, about: &str, page: Page, tab: Tab| {
             if row(ui, name, about, 140.0, |ui| button(ui, "Open").clicked()) {
                 self.page = page;
                 self.tab = tab;
             }
         };
+        go(ui, "Overlay", "Live readings on top of games: what it shows, its size, colors and shortcuts.", Page::Overlay, Tab::Configuration);
         go(ui, "Free up memory", "Return unused memory and stop apps.", Page::System, Tab::Memory);
         go(ui, "Key Assignment", "Give the ROG key and Fn keys another job.", Page::System, Tab::Keys);
         go(ui, "Resource Monitor", "Charts of the last five minutes, and recording to a file.", Page::System, Tab::Monitor);
+        go(ui, "Other settings", "Graphics memory, sleep, NVIDIA's services and more.", Page::System, Tab::Other);
         ui.add_space(12.0);
+        self.asus_services(ui);
+    }
+
+    pub(super) fn asus_services(&mut self, ui: &mut Ui) {
         section(ui, "ASUS services");
         let running: Vec<&str> = self.snap.services.iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect();
         let stopped = self.snap.config.stopped_services.len();
@@ -716,8 +718,8 @@ impl App {
                 let items = [
                     ("Start with Windows", "Opens in the tray, next to the clock.", self.snap.starts_with_windows, Command::SetStartWithWindows(!self.snap.starts_with_windows)),
                     ("Apply my last settings on start", "Sets the operating mode, charge limit, lighting and GameVisual again.", c.restore_on_start, Command::SetRestoreOnStart(!c.restore_on_start)),
-                    ("Keep running when closed", "Scenario profiles and automatic switching need G-Matrix to stay open.", c.close_to_tray, Command::SetCloseToTray(!c.close_to_tray)),
-                    ("Use the laptop's special keys", "The ROG key, Fn keys and keyboard light keys work through G-Matrix.", c.special_keys, Command::SetSpecialKeys(!c.special_keys)),
+                    ("Keep running when closed", "Scenario profiles and automatic switching need GMatrix to stay open.", c.close_to_tray, Command::SetCloseToTray(!c.close_to_tray)),
+                    ("Use the laptop's special keys", "The ROG key, Fn keys and keyboard light keys work through GMatrix.", c.special_keys, Command::SetSpecialKeys(!c.special_keys)),
                 ];
                 for (name, about, on, command) in items {
                     if toggle_row(ui, name, about, on) {
@@ -725,18 +727,13 @@ impl App {
                     }
                 }
             }
-            1 => {
-                row(ui, "BIOS version", &self.snap.bios, 10.0, |_| {});
-                if row(ui, "BIOS and drivers", "Opens ASUS's support site in your browser. G-Matrix installs no updates itself.", 140.0, |ui| button(ui, "Open").clicked()) {
-                    system::open_link("https://www.asus.com/support/download-center/");
-                }
-            }
+            1 => self.update_center(ui),
             _ => {
-                row(ui, "G-Matrix", &format!("Version {}", env!("CARGO_PKG_VERSION")), 10.0, |_| {});
+                row(ui, "GMatrix", &format!("Version {}", env!("CARGO_PKG_VERSION")), 10.0, |_| {});
                 row(ui, "Settings file", &Config::path().display().to_string(), 10.0, |_| {});
                 let about = "Saves what this laptop supports to a text file, to help fix a feature that does not work. It has no serial number.";
                 if row(ui, "Compatibility report", about, 140.0, |ui| button(ui, "Save\u{2026}").clicked()) {
-                    let picked = rfd::FileDialog::new().set_file_name("G-Matrix report.txt").add_filter("Text", &["txt"]).save_file();
+                    let picked = rfd::FileDialog::new().set_file_name("GMatrix report.txt").add_filter("Text", &["txt"]).save_file();
                     if let Some(path) = picked {
                         self.send(Command::SaveReport(path));
                     }
@@ -748,7 +745,7 @@ impl App {
 }
 
 /// Deletes a step and the press or release that belongs to it, so no key is left held.
-fn remove_pair(steps: &mut Vec<g_matrix::input::Step>, i: usize) {
+fn remove_pair(steps: &mut Vec<gmatrix::input::Step>, i: usize) {
     let (input, down): (Input, bool) = (steps[i].input, steps[i].down);
     let other = if down {
         steps.iter().enumerate().skip(i + 1).find(|(_, s)| s.input == input && !s.down).map(|(n, _)| n)
@@ -766,7 +763,7 @@ fn remove_pair(steps: &mut Vec<g_matrix::input::Step>, i: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use g_matrix::input::Step;
+    use gmatrix::input::Step;
 
     #[test]
     fn overlapping_keys_get_their_own_bars() {

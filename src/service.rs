@@ -8,8 +8,8 @@ use crate::{
     boost,
     aura::{self, Effect, Hotkey, Lighting, Lights},
     events,
-    firmware_light,
-    lamps,
+    firmware_light, fps,
+    lamps, overlay,
     painter::{Painter, Scene},
     config::{Action, Config, Game},
     display::{self, Panel},
@@ -39,6 +39,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod extras;
+pub use extras::{Extra, Extras};
+
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
 
 /// Five minutes of readings.
@@ -71,7 +74,9 @@ pub enum Command {
     BatteryReport,
     SetLidAwake(bool),
     SetLighting(Lighting),
-    SetLightTimeout { seconds: u32, battery_only: bool },
+    /// Seconds when plugged in and on battery; 0 is never.
+    SetLightTimeouts([u32; 2]),
+    SetExtra(Extra),
     SetVolume(End, Level),
     SetBoost(bool),
     ScanGames,
@@ -94,6 +99,8 @@ pub enum Command {
     /// Writes what this laptop supports to a text file.
     SaveReport(PathBuf),
     SetOverlay(bool),
+    /// Asks for the approval the frame counter needs.
+    CountFrames,
     StopAsusServices,
     StartAsusServices,
     SetRestoreOnStart(bool),
@@ -102,6 +109,16 @@ pub enum Command {
     SetStartWithWindows(bool),
     Key(Hotkey),
     Quit,
+}
+
+/// Whether frames are counted for the real-time monitor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Counting {
+    #[default]
+    Off,
+    Asking,
+    Refused,
+    On,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -122,6 +139,8 @@ pub struct Sample {
     pub gpu_watts: f32,
     pub memory: f32,
     pub battery: f32,
+    /// Not in the chart or the file: many laptops do not measure it.
+    pub cpu_watts: f32,
 }
 impl Sample {
     pub const NAMES: [(&str, &str); 9] = [
@@ -154,10 +173,11 @@ pub struct Snapshot {
     pub driver_error: Option<String>,
     pub cpu: Cpu,
     pub cpu_temp: Option<u16>,
+    pub cpu_watts: Option<f32>,
     pub gpu: Option<Gpu>,
     pub fans: [Option<u32>; 3],
     pub mode_supported: bool,
-    /// The operating mode G-Matrix set last. The firmware cannot say which mode is on:
+    /// The operating mode GMatrix set last. The firmware cannot say which mode is on:
     /// reading it only tells that the laptop has modes.
     pub mode: Option<u32>,
     pub power: PowerControls,
@@ -176,6 +196,9 @@ pub struct Snapshot {
     pub fn_lock: Option<bool>,
     pub charge_limit_supported: bool,
     pub lights: Lights,
+    /// Lights the laptop has besides the keyboard.
+    pub other_lights: aura::Others,
+    pub extras: Extras,
     /// ASUS USB and built-in devices by name.
     pub devices: Vec<(u16, String)>,
     pub factory: HashMap<(Mode, Fan), Curve>,
@@ -197,12 +220,13 @@ pub struct Snapshot {
     pub recording: Option<Vec<input::Step>>,
     pub logging: Option<PathBuf>,
     pub overlay: bool,
+    pub counting: Counting,
     pub config: Config,
     pub message: Message,
 }
 
 impl Snapshot {
-    /// The operating mode in use, or `None` when G-Matrix has not set one since the laptop started.
+    /// The operating mode in use, or `None` when GMatrix has not set one since the laptop started.
     pub fn active(&self) -> Option<u32> {
         self.mode.filter(|id| self.config.profile(*id).is_some())
     }
@@ -243,6 +267,14 @@ pub struct Service {
     applied: Option<Profile>,
     /// The latest problems, for the compatibility report.
     problems: VecDeque<String>,
+    /// A problem from work on another thread.
+    late: Arc<Mutex<Option<String>>>,
+    /// "Optimized" has to look at the charger, asked at this time.
+    gpu_due: Option<Instant>,
+    was_on_usb_c: Option<bool>,
+    /// The numbers shared with the program that counts frames.
+    frames: Option<fps::Link>,
+    counting: Arc<Mutex<Counting>>,
 }
 
 impl Service {
@@ -312,6 +344,11 @@ impl Service {
             firmware_light,
             applied: None,
             problems: VecDeque::new(),
+            late: Arc::default(),
+            gpu_due: None,
+            was_on_usb_c: None,
+            frames: None,
+            counting: Arc::default(),
         }
     }
 
@@ -350,6 +387,7 @@ impl Service {
     /// Reads everything the window shows.
     pub fn refresh(&mut self, visible: bool) {
         self.snap.cpu = self.sensors.cpu();
+        self.snap.cpu_watts = if visible { self.sensors.cpu_watts() } else { None };
         self.snap.battery = sensors::battery();
         let mut gpu_temp = None;
         if let Some(acpi) = self.acpi.as_deref() {
@@ -365,6 +403,7 @@ impl Service {
                 self.snap.fn_lock = Some(self.snap.config.fn_lock.unwrap_or(false));
             }
         }
+        self.read_extras();
         // Reading the GPU would keep it awake for nothing while nobody is looking.
         let watched = visible || self.snap.logging.is_some();
         self.snap.gpu = if watched && self.snap.gpu_mode != Some(GpuMode::Eco) {
@@ -387,6 +426,10 @@ impl Service {
         }
         self.read_devices();
         self.snap.overlay = self.overlay.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        self.snap.counting = match &self.frames {
+            Some(link) if link.running() => Counting::On,
+            _ => *self.counting.lock().unwrap_or_else(|e| e.into_inner()),
+        };
         self.follow_overdrive();
         self.follow_power();
         self.follow_charge();
@@ -400,12 +443,13 @@ impl Service {
         self.snap.starts_with_windows = system::starts_with_windows();
         self.snap.power_mode = windows_power::power_mode();
         self.snap.cpu_boost = windows_power::cpu_boost();
-        self.snap.lid_awake = windows_power::lid_action() == Some(0);
+        self.snap.lid_awake = windows_power::lid_action() == Some(0) && !self.snap.config.clamshell;
         if visible {
             self.snap.services = admin::asus_services();
         }
         let boot = system::boot_time();
         self.snap.restart_pending = self.snap.config.gpu_switch_boot.is_some_and(|b| system::same_boot(b, boot));
+        self.slow_read_extras();
         self.read_processes(false);
         self.snap.rival = system::rival(&self.sensors.system);
         self.follow_games();
@@ -435,6 +479,7 @@ impl Service {
             gpu_watts: gpu.watts,
             memory: s.cpu.memory_used as f32 * 100.0 / s.cpu.memory_total.max(1) as f32,
             battery: s.battery.percent.unwrap_or(0) as f32,
+            cpu_watts: s.cpu_watts.unwrap_or(0.0),
         };
         self.snap.history.push_back(sample);
         while self.snap.history.len() > HISTORY {
@@ -461,24 +506,25 @@ impl Service {
         thread::spawn(move || {
             let devices = hid::asus_devices();
             if ask && aura::is_lit(&devices) {
-                aura::ask_for_zones();
+                aura::ask_for_parts();
             }
             *found.lock().unwrap_or_else(|e| e.into_inner()) = devices;
             looking.store(false, Ordering::Relaxed);
         });
     }
 
-    fn set_up_light(laptop: &Laptop, found: firmware_light::Found, devices: &[hid::Info]) -> Lights {
+    fn set_up_light(laptop: &Laptop, found: firmware_light::Found, devices: &[hid::Info]) -> aura::Setup {
         let setup = aura::Setup::find(laptop, found, devices);
         if !cfg!(test) {
             aura::use_setup(setup);
         }
-        setup.lights
+        setup
     }
 
     fn read_devices(&mut self) {
         let devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
-        self.snap.lights = Self::set_up_light(&self.laptop, self.firmware_light, &devices);
+        let setup = Self::set_up_light(&self.laptop, self.firmware_light, &devices);
+        (self.snap.lights, self.snap.other_lights) = (setup.lights, setup.others);
         let mut named: Vec<(u16, String)> = vec![];
         for d in devices.iter() {
             match named.iter_mut().find(|(p, _)| *p == d.product) {
@@ -496,6 +542,13 @@ impl Service {
             return;
         }
         input::lock_windows_key(self.snap.config.lock_windows_key);
+        if self.snap.rival.is_none() {
+            self.follow_supply();
+        }
+        if self.snap.config.overlay {
+            let result = self.open_overlay();
+            self.report(result);
+        }
         if !self.snap.config.restore_on_start {
             return;
         }
@@ -513,10 +566,10 @@ impl Service {
         }
         // The keyboard is looked for in the background, so ask directly here.
         let devices = hid::asus_devices();
-        aura::ask_for_zones();
-        self.snap.lights = Self::set_up_light(&self.laptop, self.firmware_light, &devices);
+        aura::ask_for_parts();
+        self.snap.lights = Self::set_up_light(&self.laptop, self.firmware_light, &devices).lights;
         if self.snap.lights != Lights::None {
-            problems.extend(aura::apply(&config.lighting).err());
+            problems.extend(aura::apply(&config.lighting.powered(self.snap.battery.plugged_in)).err());
         }
         problems.extend(visual::apply(config.visual).err());
         if let Some(first) = problems.into_iter().next() {
@@ -562,9 +615,16 @@ impl Service {
     fn follow_power(&mut self) {
         let now = self.snap.battery.plugged_in;
         let changed = self.was_plugged_in.replace(now).is_some_and(|before| before != now);
+        let on_usb_c = self.snap.extras.on_usb_c;
+        let other_plug = std::mem::replace(&mut self.was_on_usb_c, on_usb_c) != on_usb_c && self.snap.config.eco_on_usb_c;
+        if self.snap.config.gpu_optimized && (changed || other_plug) && !self.snap.read_only {
+            self.gpu_due = Some(Instant::now());
+        }
+        self.follow_gpu();
         if !changed || self.snap.read_only {
             return;
         }
+        self.follow_supply();
         let why = if now { "plugged in" } else { "on battery" };
         let wanted = if now { self.snap.config.plugged_in } else { self.snap.config.on_battery };
         if let Some(mode) = wanted.filter(|_| self.session.is_none()) {
@@ -575,10 +635,6 @@ impl Service {
         }
         if self.snap.config.panel_saver {
             let result = self.auto_refresh_rate();
-            self.report(result);
-        }
-        if self.snap.config.gpu_optimized {
-            let result = self.auto_gpu();
             self.report(result);
         }
     }
@@ -615,9 +671,9 @@ impl Service {
         }
     }
 
-    /// "Optimized": NVIDIA GPU off on battery, on when plugged in. Never touches Ultimate.
+    /// "Optimized": dedicated GPU off on battery, on when plugged in. Never touches Ultimate.
     fn auto_gpu(&mut self) -> Result<()> {
-        let target = if self.snap.battery.plugged_in { GpuMode::Standard } else { GpuMode::Eco };
+        let target = if self.wants_gpu() { GpuMode::Standard } else { GpuMode::Eco };
         let current = gpu::current(self.acpi()?);
         if current == Some(target) || !matches!(current, Some(GpuMode::Eco | GpuMode::Standard)) {
             return Ok(());
@@ -638,10 +694,15 @@ impl Service {
         let step = gpu::plan(&now, target)?;
         self.writable()?;
         if step == Step::SetEco(true) {
+            self.clear_gpu();
             self.sensors.release_gpu();
             self.snap.gpu = None;
         }
         gpu::run(self.acpi()?, step)?;
+        if let Step::SetEco(on) = step {
+            // The driver needs a moment to come back.
+            self.follow_nvidia(on, Duration::from_secs(if on { 0 } else { 5 }));
+        }
         if matches!(step, Step::SetMux { .. }) {
             self.snap.config.gpu_switch_boot = Some(system::boot_time());
             self.snap.restart_pending = true;
@@ -665,8 +726,8 @@ impl Service {
             return;
         }
         let c = &self.snap.config;
-        let applies = c.light_timeout > 0 && !(c.light_timeout_battery_only && self.snap.battery.plugged_in);
-        let unused = applies && input::idle_seconds() >= c.light_timeout;
+        let timeout = c.light_timeouts[!self.snap.battery.plugged_in as usize];
+        let unused = timeout > 0 && input::idle_seconds() >= timeout;
         if unused != self.dark {
             let level = if unused { 0 } else { c.lighting.brightness };
             if aura::set_brightness(level).is_ok() {
@@ -691,8 +752,8 @@ impl Service {
     }
 
     fn scene(&self) -> Scene {
-        let mut light = self.snap.config.lighting;
-        if self.dark || light.brightness == 0 || !light.states.awake {
+        let mut light = self.snap.config.lighting.powered(self.snap.battery.plugged_in);
+        if self.dark || light.brightness == 0 {
             (light.effect, light.colors) = (Effect::Zones, [[0; 3]; 4]);
         }
         Scene {
@@ -703,9 +764,12 @@ impl Service {
         }
     }
 
-    /// Gives the keyboard and the screen back when G-Matrix closes.
+    /// Gives the keyboard and the screen back when GMatrix closes.
     fn finish(&mut self) {
         self.close_overlay();
+        if self.snap.config.clamshell && !self.snap.read_only {
+            let _ = self.give_lid_back();
+        }
         if self.painter.take().is_some() {
             let _ = lamps::release();
         }
@@ -810,7 +874,7 @@ impl Service {
             // Stop drawing first, or the two would fight over the keyboard.
             self.painter = None;
         }
-        aura::apply(&light)?;
+        aura::apply(&light.powered(self.snap.battery.plugged_in))?;
         self.snap.config.lighting = light;
         self.dark = false;
         self.follow_light();
@@ -993,8 +1057,11 @@ impl Service {
             Command::SetLidAwake(on) => {
                 self.writable()?;
                 let now = windows_power::lid_action().unwrap_or(1);
+                self.snap.config.clamshell = false;
                 if on {
-                    self.snap.config.lid_before = Some(now).filter(|a| *a != 0);
+                    if now != 0 {
+                        self.snap.config.lid_before = Some(now);
+                    }
                     windows_power::set_lid_action(0)?;
                 } else {
                     windows_power::set_lid_action(self.snap.config.lid_before.take().unwrap_or(1))?;
@@ -1006,9 +1073,9 @@ impl Service {
                 self.set_lighting(light)?;
                 self.save().map(|_| None)
             }
-            Command::SetLightTimeout { seconds, battery_only } => {
-                self.snap.config.light_timeout = seconds;
-                self.snap.config.light_timeout_battery_only = battery_only;
+            Command::SetExtra(extra) => self.set_extra(extra),
+            Command::SetLightTimeouts(seconds) => {
+                self.snap.config.light_timeouts = seconds;
                 self.save().map(|_| None)
             }
             Command::SetVolume(end, level) => {
@@ -1150,11 +1217,18 @@ impl Service {
             Command::SetOverlay(on) => {
                 self.close_overlay();
                 if on {
-                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    let child = std::process::Command::new(exe).arg("--overlay").creation_flags(0x0800_0000).spawn();
-                    self.overlay = Some(child.map_err(|e| format!("The monitor could not start: {e}"))?);
+                    self.open_overlay()?;
+                    let unasked = *self.counting.lock().unwrap_or_else(|e| e.into_inner()) == Counting::Off;
+                    if unasked && !self.snap.read_only && overlay::Settings::load(&overlay::Settings::path()).blocks.fps {
+                        self.count_frames();
+                    }
                 }
-                self.snap.overlay = on;
+                self.snap.config.overlay = on;
+                if self.snap.read_only { Ok(None) } else { self.save().map(|_| None) }
+            }
+            Command::CountFrames => {
+                self.writable()?;
+                self.count_frames();
                 Ok(None)
             }
             Command::StopAsusServices => {
@@ -1175,7 +1249,7 @@ impl Service {
                 self.writable()?;
                 let names = self.snap.config.stopped_services.clone();
                 if names.is_empty() {
-                    return Err("G-Matrix has not stopped any ASUS services.".into());
+                    return Err("GMatrix has not stopped any ASUS services.".into());
                 }
                 let args: Vec<String> = std::iter::once("start-services".into()).chain(names).collect();
                 let result = admin::request(&args);
@@ -1211,10 +1285,10 @@ impl Service {
         }
     }
 
-    /// What this laptop supports and how G-Matrix treats it. No serial number, user name or files.
+    /// What this laptop supports and how GMatrix treats it. No serial number, user name or files.
     pub fn report_text(&self) -> String {
         let (s, l) = (&self.snap, &self.laptop);
-        let mut out = format!("G-Matrix {} compatibility report\r\n\r\n", env!("CARGO_PKG_VERSION"));
+        let mut out = format!("GMatrix {} compatibility report\r\n\r\n", env!("CARGO_PKG_VERSION"));
         let mut line = |name: &str, value: String| out += &format!("{name}: {value}\r\n");
         line("Model", s.model.clone());
         line("Family", l.family().into());
@@ -1232,6 +1306,8 @@ impl Service {
         line("Power limits", format!("{:?} {:?}", s.power, s.limits));
         line("GPU boost, GPU target", format!("{}, {}", s.gpu_boost, s.gpu_temp_target));
         line("Keyboard light", format!("{:?}, firmware {:?}", s.lights, self.firmware_light));
+        line("Other lights, charger", format!("{:?}, USB-C {:?}", s.other_lights, s.extras.on_usb_c));
+        line("Graphics memory", s.extras.graphics_memory.as_ref().map_or("fixed".into(), |m| m.choices.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
         line("Screen", s.panel.as_ref().map_or("off".into(), |p| format!("{} x {}, {:?} Hz, on {}", p.width, p.height, p.rates, p.adapter)));
         out += "\r\nFirmware controls\r\n";
         match Driver::open() {
@@ -1265,11 +1341,54 @@ impl Service {
         out + "\r\n"
     }
 
+    fn open_overlay(&mut self) -> Result<()> {
+        if self.frames.is_none() {
+            self.frames = fps::Link::create();
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let owner = format!("--fps={}", std::process::id());
+        let child = std::process::Command::new(exe).args(["--overlay", &owner]).creation_flags(0x0800_0000).spawn();
+        self.overlay = Some(child.map_err(|e| format!("The monitor could not start: {e}"))?);
+        self.snap.overlay = true;
+        Ok(())
+    }
+
+    /// Starts the frame counter once. Windows asks the user first, so this does not wait here.
+    fn count_frames(&mut self) {
+        let Some(link) = self.frames.or_else(fps::Link::create) else { return };
+        self.frames = Some(link);
+        let state = self.counting.clone();
+        let set = move |to| *state.lock().unwrap_or_else(|e| e.into_inner()) = to;
+        if link.running() || self.snap.counting == Counting::Asking {
+            return;
+        }
+        set(Counting::Asking);
+        self.snap.counting = Counting::Asking;
+        let late = self.late.clone();
+        thread::spawn(move || {
+            if admin::count_frames().is_err() {
+                return set(Counting::Refused);
+            }
+            let started = (0..50).any(|_| {
+                thread::sleep(Duration::from_millis(100));
+                link.running()
+            });
+            if !started {
+                *late.lock().unwrap_or_else(|e| e.into_inner()) = Some("Windows did not let GMatrix count frames, so the monitor shows no frame rate.".into());
+            }
+            set(if started { Counting::On } else { Counting::Refused });
+        });
+    }
+
     fn close_overlay(&mut self) {
         if let Some(mut child) = self.overlay.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
+        if let Some(link) = &self.frames {
+            link.watch(0);
+        }
+        self.snap.overlay = false;
     }
 
     fn key(&mut self, key: Hotkey) -> Result<Option<String>> {
@@ -1420,6 +1539,10 @@ pub fn start(read_only: bool, on_change: impl Fn() + Send + Sync + 'static) -> H
         open_requested: Arc::default(),
     };
     let link = handle.clone();
+    if !read_only {
+        let link = handle.clone();
+        overlay::on_hotkey(move || link.send(Command::SetOverlay(!link.snapshot().overlay)));
+    }
     thread::spawn(move || work(Service::new(read_only, Config::path()), inbox, link, Arc::new(on_change)));
     handle
 }
@@ -1663,6 +1786,9 @@ mod tests {
             Command::SetWindowsKeyLock(true),
             Command::SetVolume(End::Speaker, Level::default()),
             Command::SetBoost(true),
+            Command::SetExtra(Extra::OptimalBrightness(1)),
+            Command::SetExtra(Extra::LinkSavingOff(true)),
+            Command::SetExtra(Extra::HibernateAfter(60)),
             Command::StartRecording,
             Command::PlayMacro(0),
             Command::StopApp(processes::App::default()),
@@ -1687,6 +1813,47 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_and_the_gpu_follow_the_charger() {
+        let has = [(id::OPTIMAL_BRIGHTNESS, 0), (id::CHARGER, 1), (id::GPU_ECO, 1)];
+        let (mut s, writes) = on("ROG Strix G16 G614PH", "charger", Fake::with(&has));
+        let sent = |writes: &Writes| std::mem::take(&mut *writes.lock().unwrap()).into_iter().map(|w| (w.0, w.1[0])).collect::<Vec<_>>();
+        s.snap.battery.plugged_in = true;
+        s.read_extras();
+        s.follow_power();
+        assert_eq!((s.snap.extras.optimal_brightness, s.snap.extras.on_usb_c), (Some(0), Some(false)));
+        s.handle(Command::SetExtra(Extra::OptimalBrightness(2)));
+        assert_eq!(sent(&writes), [(id::OPTIMAL_BRIGHTNESS, 0)]);
+        s.snap.battery.plugged_in = false;
+        s.follow_power();
+        assert_eq!(sent(&writes), [(id::OPTIMAL_BRIGHTNESS, 1)]);
+        // Optimized on a USB-C charger leaves the GPU off, and on the laptop's own turns it on.
+        (s.snap.config.gpu_optimized, s.snap.config.eco_on_usb_c) = (true, true);
+        s.snap.battery.plugged_in = true;
+        s.snap.extras.on_usb_c = None;
+        s.follow_power();
+        assert!(s.gpu_due.is_some(), "it waits until the plug is known");
+        s.snap.extras.on_usb_c = Some(true);
+        s.follow_power();
+        assert_eq!((sent(&writes), s.gpu_due), (vec![(id::OPTIMAL_BRIGHTNESS, 0)], None));
+        s.snap.extras.on_usb_c = Some(false);
+        s.follow_power();
+        assert_eq!(sent(&writes), [(id::GPU_ECO, 0)]);
+    }
+
+    #[test]
+    fn graphics_memory_waits_for_a_restart() {
+        let mut fake = Fake::default();
+        let mut raw = [0; 64];
+        raw[..14].copy_from_slice(&[4, 0, 3, 0, 2, 0, 0, 0, 2, 0, 4, 0, 8, 0]);
+        fake.long.insert(id::GRAPHICS_MEMORY, raw);
+        let (mut s, writes) = on("ROG Strix G16 G614PH", "memory", fake);
+        s.slow_read_extras();
+        s.handle(Command::SetExtra(Extra::GraphicsMemory(2)));
+        assert_eq!(*writes.lock().unwrap(), [(id::GRAPHICS_MEMORY, vec![4, 0, 0, 0])]);
+        assert_eq!(s.snap.extras.memory_chosen, Some(2));
+    }
+
+    #[test]
     fn a_tuf_laptop_gets_what_it_has() {
         let has = [(id::PERFORMANCE_MODE, 0), (id::GPU_ECO, 0), (id::CPU_FAN, 25), (id::GPU_FAN, 0xFF), (id::LIGHT_COLOR, 0), (id::LIGHT_LEVEL, 0), (id::FN_LOCK, 0)];
         let (mut s, writes) = on("ASUS TUF Gaming A15 FA507NV", "tuf", Fake::with(&has));
@@ -1694,7 +1861,7 @@ mod tests {
         assert_eq!(s.snap.gpu_choices, [GpuMode::Eco, GpuMode::Standard]);
         assert_eq!((s.snap.fans[0], s.snap.fans[1], s.snap.fn_lock), (Some(2500), None, Some(true)));
         assert_eq!(s.snap.factory.len(), 3, "a typical curve stands in for the processor's fan");
-        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]), Lights::Firmware);
+        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]).lights, Lights::Firmware);
         s.handle(Command::SetGpu(GpuMode::Ultimate));
         assert!(s.snap.message.error && writes.lock().unwrap().is_empty());
         s.handle(Command::SetMode(tuning::TURBO));
@@ -1712,7 +1879,7 @@ mod tests {
         s.refresh(false);
         assert!(s.snap.mode_supported && s.snap.gpu_choices.is_empty() && s.snap.gpu_mode.is_none());
         assert!(s.snap.factory.is_empty() && !s.snap.power.cpu && s.snap.fn_lock == Some(false));
-        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]), Lights::Level);
+        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]).lights, Lights::Level);
         for mode in [tuning::SILENT, tuning::PERFORMANCE, tuning::TURBO] {
             s.handle(Command::SetMode(mode));
         }

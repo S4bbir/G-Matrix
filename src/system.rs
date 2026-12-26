@@ -107,7 +107,15 @@ pub fn open_link(url: &str) {
 }
 
 pub fn starts_with_windows() -> bool {
-    read_user_registry(RUN_KEY, "G-Matrix").is_some()
+    read_user_registry(RUN_KEY, "GMatrix").is_some()
+}
+
+/// Replaces the start-up entry of versions up to 0.1, which were called G-Matrix.
+pub fn adopt_old_start() {
+    const OLD: &str = "G-Matrix";
+    if read_user_registry(RUN_KEY, OLD).is_some() && set_start_with_windows(true).is_ok() {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide(OLD).as_ptr()) };
+    }
 }
 
 pub fn set_start_with_windows(on: bool) -> Result<()> {
@@ -118,13 +126,13 @@ pub fn set_start_with_windows(on: bool) -> Result<()> {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 wide(RUN_KEY).as_ptr(),
-                wide("G-Matrix").as_ptr(),
+                wide("GMatrix").as_ptr(),
                 REG_SZ,
                 value.as_ptr() as *const c_void,
                 value.len() as u32 * 2,
             )
         } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide("G-Matrix").as_ptr())
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide("GMatrix").as_ptr())
         }
     };
     if code == 0 { Ok(()) } else { Err(format!("Windows could not change the start-up entry (error {code}).")) }
@@ -132,7 +140,7 @@ pub fn set_start_with_windows(on: bool) -> Result<()> {
 
 pub fn restart() -> Result<()> {
     Command::new("shutdown")
-        .args(["/r", "/t", "5", "/c", "G-Matrix is restarting to change the graphics mode."])
+        .args(["/r", "/t", "5", "/c", "GMatrix is restarting to finish your change."])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())
@@ -162,13 +170,14 @@ pub fn rival(system: &System) -> Option<&'static str> {
     })
 }
 
-/// Returns false when G-Matrix is already running.
+/// Returns false when GMatrix is already running.
 pub fn claim_single_instance() -> bool {
-    unsafe {
-        let handle = CreateMutexW(ptr::null(), 0, wide("Local\\G-Matrix-app").as_ptr());
+    // The second name is the one of versions up to 0.1.
+    ["Local\\GMatrix-app", "Local\\G-Matrix-app"].iter().all(|name| unsafe {
+        let handle = CreateMutexW(ptr::null(), 0, wide(name).as_ptr());
         // The handle is kept open on purpose for as long as the app runs.
         !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
-    }
+    })
 }
 
 #[cfg(test)]

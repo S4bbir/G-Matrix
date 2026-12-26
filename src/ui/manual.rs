@@ -1,6 +1,6 @@
 use super::{App, Question, home::within, icons::{self, Icon}, motion, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
-use g_matrix::{
+use gmatrix::{
     fans::{CURVE_TEMPS, Curve, Fan, GUARD_FROM, Mode},
     service::Command,
     tuning::{self, Profile},

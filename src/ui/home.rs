@@ -1,6 +1,6 @@
 use super::{App, Page, icons::{self, Icon}, motion, short_model, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
-use g_matrix::{aura::{Lights, is_built_in}, gpu::GpuMode, service::Command, tuning};
+use gmatrix::{aura::{Lights, is_built_in}, gpu::GpuMode, service::Command, tuning};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 

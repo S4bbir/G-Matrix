@@ -93,7 +93,7 @@ impl Visual {
     }
 }
 
-/// Colors the whole screen. Windows removes the effect when G-Matrix closes.
+/// Colors the whole screen. Windows removes the effect when GMatrix closes.
 pub fn apply(visual: Visual) -> Result<()> {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if visual == Visual::Default && !STARTED.load(Ordering::Relaxed) {

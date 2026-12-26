@@ -1,5 +1,5 @@
-//! Command line companion to G-Matrix.
-use g_matrix::{acpi::{Acpi, Fitted, id}, config::Config, fans::Fan, service::{Command, Service}};
+//! Command line companion to GMatrix.
+use gmatrix::{acpi::{Acpi, Fitted, id}, config::Config, fans::Fan, service::{Command, Service}};
 
 const HELP: &str = "gmatrix-cli: control an ASUS gaming laptop from the terminal
 
@@ -50,7 +50,7 @@ fn main() {
     }
 }
 
-fn status() -> g_matrix::Result<()> {
+fn status() -> gmatrix::Result<()> {
     let mut service = Service::new(true, Config::path());
     std::thread::sleep(std::time::Duration::from_millis(300));
     service.refresh(true);
@@ -71,7 +71,7 @@ fn status() -> g_matrix::Result<()> {
     }
     println!("Mode           {}", match (s.active().and_then(|id| s.config.profile(id)), s.mode_supported) {
         (Some(p), _) => p.name.clone(),
-        (None, true) => "not set by G-Matrix yet".into(),
+        (None, true) => "not set by GMatrix yet".into(),
         _ => "not supported".into(),
     });
     println!("Graphics       {}", s.gpu_mode.map_or("not supported", |m| m.name()));
@@ -87,7 +87,7 @@ fn status() -> g_matrix::Result<()> {
     Ok(())
 }
 
-fn json() -> g_matrix::Result<()> {
+fn json() -> gmatrix::Result<()> {
     let driver = Fitted::open()?;
     let known = [
         ("performance_mode", id::PERFORMANCE_MODE), ("gpu_eco", id::GPU_ECO), ("gpu_mux", id::GPU_MUX),
@@ -99,7 +99,7 @@ fn json() -> g_matrix::Result<()> {
     Ok(())
 }
 
-fn change(command: Command) -> g_matrix::Result<()> {
+fn change(command: Command) -> gmatrix::Result<()> {
     let mut service = Service::new(false, Config::path());
     service.handle(command);
     let message = &service.snapshot().message;
@@ -111,7 +111,7 @@ fn change(command: Command) -> g_matrix::Result<()> {
 }
 
 /// Proves that writes reach the firmware without changing any setting.
-fn selftest() -> g_matrix::Result<()> {
+fn selftest() -> gmatrix::Result<()> {
     let driver = Fitted::open()?;
     for (name, device) in [("Panel overdrive", id::PANEL_OVERDRIVE), ("Start-up sound", id::BOOT_SOUND)] {
         let Some(now) = driver.value(device) else {

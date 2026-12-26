@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}};
 
-/// An app or game and what G-Matrix changes while it runs.
+/// An app or game and what GMatrix changes while it runs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Game {
@@ -75,7 +75,7 @@ impl Action {
     pub fn name(&self) -> String {
         match self {
             Action::Nothing => "Do nothing",
-            Action::OpenApp => "Open G-Matrix",
+            Action::OpenApp => "Open GMatrix",
             Action::NextMode => "Next operating mode",
             Action::NextEffect => "Next keyboard effect",
             Action::NextVisual => "Next GameVisual preset",
@@ -139,10 +139,31 @@ pub struct Config {
     pub gpu_optimized: bool,
     /// 60 Hz on battery, the highest rate when plugged in.
     pub panel_saver: bool,
-    /// Seconds without input before the keyboard goes dark; 0 is never.
-    pub light_timeout: u32,
-    pub light_timeout_battery_only: bool,
-    /// The lid action to return to when G-Matrix stops keeping the laptop awake.
+    /// Seconds without input before the keyboard goes dark, plugged in and on battery; 0 is never.
+    pub light_timeouts: [u32; 2],
+    /// Version 0.1.0 kept one time here. Only read.
+    #[serde(skip_serializing)]
+    light_timeout: u32,
+    #[serde(skip_serializing)]
+    light_timeout_battery_only: bool,
+    /// The panel's own dimming: 0 off, 1 on, 2 only on battery.
+    pub optimal_brightness: Option<u8>,
+    /// Windows settings to return to when GMatrix stops holding its own.
+    pub link_saving_before: Option<u32>,
+    pub standby_network_before: Option<[u32; 2]>,
+    /// Stop NVIDIA's services while the GPU is off.
+    pub nvidia_services: bool,
+    pub nvidia_stopped: bool,
+    /// Stop apps that use the GPU before turning it off.
+    pub stop_gpu_apps: bool,
+    /// "Optimized" keeps the GPU off on a USB-C charger.
+    pub eco_on_usb_c: bool,
+    pub always_on_top: bool,
+    /// The real-time monitor was on.
+    pub overlay: bool,
+    /// Keep the laptop awake with its lid closed while plugged in with a monitor.
+    pub clamshell: bool,
+    /// The lid action to return to when GMatrix stops keeping the laptop awake.
     pub lid_before: Option<u32>,
     pub stopped_services: Vec<String>,
     /// Boot time at which a graphics switch was made that still needs a restart.
@@ -172,8 +193,19 @@ impl Default for Config {
             sync_power_mode: true,
             gpu_optimized: false,
             panel_saver: false,
+            light_timeouts: [0, 0],
             light_timeout: 0,
             light_timeout_battery_only: true,
+            optimal_brightness: None,
+            link_saving_before: None,
+            standby_network_before: None,
+            nvidia_services: false,
+            nvidia_stopped: false,
+            stop_gpu_apps: false,
+            eco_on_usb_c: false,
+            always_on_top: false,
+            overlay: false,
+            clamshell: false,
             lid_before: None,
             stopped_services: Vec::new(),
             gpu_switch_boot: None,
@@ -212,14 +244,26 @@ impl Config {
             }
         }
         self.profiles.sort_by_key(|p| p.id);
+        if self.light_timeout > 0 && self.light_timeouts == [0, 0] {
+            let plugged_in = if self.light_timeout_battery_only { 0 } else { self.light_timeout };
+            self.light_timeouts = [plugged_in, self.light_timeout];
+        }
+        (self.light_timeout, self.light_timeout_battery_only) = (0, true);
         self
     }
 
     pub fn path() -> PathBuf {
         let base = std::env::var_os("GMATRIX_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("G-Matrix")
+            settings_folder(Path::new(&std::env::var_os("APPDATA").unwrap_or_default()))
         });
         base.join("config.json")
+    }
+
+    /// Moves the settings of versions up to 0.1, which were called G-Matrix.
+    pub fn adopt_old_folder() {
+        if let Some(roaming) = std::env::var_os("APPDATA").filter(|_| std::env::var_os("GMATRIX_CONFIG_DIR").is_none()) {
+            adopt(Path::new(&roaming));
+        }
     }
 
     /// Loads settings. A damaged file is set aside, never overwritten.
@@ -248,6 +292,21 @@ impl Config {
     }
 }
 
+const FOLDER: &str = "GMatrix";
+const OLD_FOLDER: &str = "G-Matrix";
+
+/// The old folder stays in use until it has been moved.
+fn settings_folder(roaming: &Path) -> PathBuf {
+    let (new, old) = (roaming.join(FOLDER), roaming.join(OLD_FOLDER));
+    if !new.exists() && old.exists() { old } else { new }
+}
+fn adopt(roaming: &Path) {
+    let folder = settings_folder(roaming);
+    if folder.ends_with(OLD_FOLDER) {
+        let _ = fs::rename(folder, roaming.join(FOLDER));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +326,11 @@ mod tests {
         assert_eq!(config.action(Hotkey::NextMode), Action::NextMode);
         fs::write(&path, r#"{"profiles":[]}"#).unwrap();
         assert_eq!(Config::load(&path).0.profiles, Profile::built_in());
+        for (old, new) in [(r#"{"light_timeout":60}"#, [0, 60]), (r#"{"light_timeout":60,"light_timeout_battery_only":false}"#, [60, 60])] {
+            fs::write(&path, old).unwrap();
+            let (config, warning) = Config::load(&path);
+            assert_eq!((config.light_timeouts, warning), (new, None), "settings of version 0.1.0 still work");
+        }
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -279,5 +343,19 @@ mod tests {
         assert_eq!(config, Config::default());
         assert!(warning.is_some() && path.with_extension("damaged.json").exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn settings_of_the_old_name_are_kept() {
+        let roaming = std::env::temp_dir().join(format!("gmatrix-rename-{}", std::process::id()));
+        assert!(settings_folder(&roaming).ends_with(FOLDER));
+        fs::create_dir_all(roaming.join(OLD_FOLDER)).unwrap();
+        fs::write(roaming.join(OLD_FOLDER).join("config.json"), "mine").unwrap();
+        assert!(settings_folder(&roaming).ends_with(OLD_FOLDER));
+        adopt(&roaming);
+        adopt(&roaming);
+        assert_eq!(fs::read_to_string(settings_folder(&roaming).join("config.json")).unwrap(), "mine");
+        assert!(!roaming.join(OLD_FOLDER).exists());
+        fs::remove_dir_all(roaming).unwrap();
     }
 }

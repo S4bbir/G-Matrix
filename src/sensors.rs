@@ -49,7 +49,10 @@ pub struct Sensors {
     other_gpu: Option<OtherGpu>,
     cpu_name: String,
     cpu_times: Option<(u64, u64)>,
-    speed: Option<SpeedCounter>,
+    speed: Option<Counter>,
+    base_mhz: f64,
+    /// Only the one that works is kept. Empty until power is first asked for.
+    cpu_power: Option<Vec<Counter>>,
 }
 
 impl Default for Sensors {
@@ -61,7 +64,9 @@ impl Default for Sensors {
             other_gpu: None,
             cpu_name: crate::system::cpu_name(),
             cpu_times: cpu_times(),
-            speed: SpeedCounter::new(),
+            speed: Counter::open("\\Processor Information(_Total)\\% Processor Performance"),
+            base_mhz: crate::system::cpu_base_mhz().unwrap_or(0) as f64,
+            cpu_power: None,
         }
     }
 }
@@ -73,19 +78,19 @@ fn system_disk() -> (u64, u64) {
     (total.saturating_sub(free), total)
 }
 
-/// Windows' processor speed counter: a percentage of the base speed.
+/// A processor runs faster than its base speed, so its counter passes 100.
 const NO_CAP: u32 = 0x8000;
 
-struct SpeedCounter {
+/// One of Windows' performance counters.
+struct Counter {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
-    base_mhz: f64,
 }
-unsafe impl Send for SpeedCounter {}
+unsafe impl Send for Counter {}
 
-impl SpeedCounter {
-    fn new() -> Option<Self> {
-        let path: Vec<u16> = "\\Processor Information(_Total)\\% Processor Performance\0".encode_utf16().collect();
+impl Counter {
+    fn open(path: &str) -> Option<Self> {
+        let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         unsafe {
             let mut query = mem::zeroed();
             if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
@@ -97,23 +102,26 @@ impl SpeedCounter {
                 return None;
             }
             PdhCollectQueryData(query);
-            Some(Self { query, counter, base_mhz: crate::system::cpu_base_mhz()? as f64 })
+            Some(Self { query, counter })
         }
     }
-    fn read(&self) -> u32 {
+    fn read(&self) -> Option<f64> {
         unsafe {
             let mut value: PDH_FMT_COUNTERVALUE = mem::zeroed();
             PdhCollectQueryData(self.query);
             let ok = PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE | NO_CAP, std::ptr::null_mut(), &mut value);
-            if ok == 0 { (value.Anonymous.doubleValue * self.base_mhz / 100.0) as u32 } else { 0 }
+            (ok == 0).then(|| value.Anonymous.doubleValue)
         }
     }
 }
-impl Drop for SpeedCounter {
+impl Drop for Counter {
     fn drop(&mut self) {
         unsafe { PdhCloseQuery(self.query) };
     }
 }
+
+/// The names processors give their power reading, in milliwatts.
+const CPU_POWER: [&str; 5] = ["RAPL_Package0_PKG", "Apu Power", "CPU Power", "Socket Power", "Current Socket Power"];
 
 /// A GPU that is not NVIDIA's: what Windows itself knows about it. This does not wake the GPU.
 struct OtherGpu {
@@ -197,7 +205,7 @@ impl Sensors {
         unsafe { GlobalMemoryStatusEx(&mut memory) };
         let (disk_used, disk_total) = system_disk();
         Cpu {
-            mhz: self.speed.as_ref().map_or(0, SpeedCounter::read),
+            mhz: self.speed.as_ref().and_then(Counter::read).map_or(0, |share| (share * self.base_mhz / 100.0) as u32),
             disk_used,
             disk_total,
             name: self.cpu_name.clone(),
@@ -206,6 +214,16 @@ impl Sensors {
             memory_used: memory.ullTotalPhys.saturating_sub(memory.ullAvailPhys),
             memory_total: memory.ullTotalPhys,
         }
+    }
+
+    /// Power of the whole processor in watts, where the laptop measures it. The first call always gives `None`.
+    pub fn cpu_watts(&mut self) -> Option<f32> {
+        let meters = self.cpu_power.get_or_insert_with(|| CPU_POWER.iter().filter_map(|n| Counter::open(&format!("\\Energy Meter({n})\\Power"))).collect());
+        let (at, milliwatts) = meters.iter().enumerate().find_map(|(i, m)| Some((i, m.read().filter(|mw| *mw > 0.0)?)))?;
+        if meters.len() > 1 {
+            *meters = vec![meters.swap_remove(at)];
+        }
+        Some(milliwatts as f32 / 1000.0).filter(|w| *w < 500.0)
     }
 
     /// Programs using the NVIDIA GPU right now.
@@ -295,6 +313,17 @@ mod tests {
         let gpu = OtherGpu::new().expect("this PC has a GPU");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!gpu.name.is_empty() && gpu.load() <= 100);
+    }
+
+    /// Not every PC measures this, so only a wrong answer fails.
+    #[test]
+    fn processor_power_is_in_watts() {
+        let mut sensors = Sensors::default();
+        sensors.cpu_watts();
+        std::thread::sleep(Duration::from_millis(1100));
+        let watts = sensors.cpu_watts();
+        println!("{watts:?} W");
+        assert!(watts.is_none_or(|w| (0.5..300.0).contains(&w)));
     }
 
     #[test]

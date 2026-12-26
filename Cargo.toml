@@ -1,16 +1,16 @@
 [package]
-name = "g-matrix"
-version = "0.1.0"
+name = "gmatrix"
+version = "0.2.0"
 edition = "2024"
-description = "G-Matrix: a lightweight control centre for ASUS gaming laptops"
-default-run = "g-matrix"
+description = "GMatrix: a lightweight control centre for ASUS gaming laptops"
+default-run = "gmatrix"
 
 [lib]
-name = "g_matrix"
+name = "gmatrix"
 path = "src/lib.rs"
 
 [[bin]]
-name = "g-matrix"
+name = "gmatrix"
 path = "src/main.rs"
 
 [[bin]]
@@ -33,7 +33,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Graphics_Gdi", "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_Power", "Win32_System_Registry",
   "Win32_System_Threading", "Win32_System_Shutdown", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
   "Win32_System_SystemInformation", "Win32_UI_Magnification", "Win32_UI_Input_KeyboardAndMouse",
-  "Win32_System_Performance", "Win32_System_Com", "Win32_System_Services", "Win32_System_ProcessStatus", "Win32_System_LibraryLoader",
+  "Win32_System_Performance", "Win32_System_Diagnostics_Etw", "Win32_System_Memory", "Win32_System_Time", "Win32_Networking_WinHttp", "Win32_Devices_Properties", "Win32_System_Com", "Win32_System_Services", "Win32_System_ProcessStatus", "Win32_System_LibraryLoader",
 ] }
 
 [profile.release]

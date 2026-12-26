@@ -2,12 +2,14 @@
 //! checks which commands reach the service. Nothing here touches the laptop.
 use super::*;
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
-use g_matrix::{
-    aura::{Effect, Hotkey, Lights},
+use gmatrix::{
+    aura::{Effect, Hotkey, Lights, Others},
     config::{Action, Game},
     fans::{Curve, Fan, Mode},
     input::{Input, Macro, Step},
-    service::Sample,
+    overlay::Preset,
+    updates::{Item, Status, Updates},
+    service::{Extra, Extras, Sample},
     tuning,
     visual::Visual,
 };
@@ -35,13 +37,23 @@ fn laptop() -> Snapshot {
     s.boost = Some(false);
     s.services = vec![("ASUSOptimization", true)];
     s.history = [Sample { cpu_temp: 60.0, ..Default::default() }; 20].into();
-    s.panel = Some(g_matrix::display::Panel { hz: 240, rates: vec![60, 240], ..Default::default() });
+    s.panel = Some(gmatrix::display::Panel { hz: 240, rates: vec![60, 240], ..Default::default() });
     s.apps = vec![processes::App { name: "game.exe".into(), pids: vec![1], memory: 1 << 30, on_gpu: true }];
     for mode in Mode::ALL {
         for fan in Fan::ALL {
             s.factory.insert((mode, fan), Curve([20, 20, 25, 30, 45, 50, 95, 95]));
         }
     }
+    s.other_lights = Others::Bar;
+    s.extras = Extras {
+        optimal_brightness: Some(0),
+        link_saving_off: Some(false),
+        standby_network_off: Some(true),
+        nvidia_services: true,
+        tells_charger: true,
+        hibernate_after: Some(0),
+        ..Default::default()
+    };
     s.config.games = vec![Game { name: "Quest".into(), launch: "q".into(), path: "q".into(), ..Default::default() }];
     let step = |down| Step { wait_ms: 5, input: Input::Key(65), down };
     s.config.macros = vec![Macro { name: "Hi".into(), steps: vec![step(true), step(false)] }];
@@ -210,6 +222,73 @@ fn dropdowns_and_presets_work() {
     assert!(matches!(w.only(), Command::SetAction(Hotkey::NextMode, Action::MuteSound)));
 }
 
+#[test]
+fn the_light_bar_has_its_own_states() {
+    let mut w = Window::open(Page::Lights, NONE, laptop());
+    // The last of the two is the light bar's.
+    w.click("Sleep");
+    assert!(matches!(w.only(), Command::SetLighting(l) if l.states.sleep && l.others.is_some_and(|o| !o.sleep && o.awake)));
+    let mut w = Window::open(Page::Lights, NONE, Snapshot { other_lights: Others::None, ..laptop() });
+    w.click("Battery");
+    assert!(matches!(w.only(), Command::SetLighting(l) if !l.states.battery && l.others.is_none()));
+    let at = w.names.iter().rev().find(|(n, _)| n == "Never").unwrap().1.center();
+    w.drag(at, at);
+    w.click("1 minute");
+    assert!(matches!(w.only(), Command::SetLightTimeouts([0, 60])));
+}
+
+#[test]
+fn the_other_page_shows_only_what_the_laptop_has() {
+    let mut w = Window::open(Page::System, device::Tab::Other, laptop());
+    w.click("Keep the GPU off on a USB-C charger");
+    assert!(matches!(w.only(), Command::SetExtra(Extra::EcoOnUsbC(true))));
+    w.click("Turn off the network in Modern Standby");
+    assert!(matches!(w.only(), Command::SetExtra(Extra::StandbyNetworkOff(false))));
+    let w = Window::open(Page::System, device::Tab::Other, Snapshot { ready: true, ..Default::default() });
+    let has = |name: &str| w.names.iter().any(|(n, _)| n == name);
+    assert!(has("Automatic clamshell mode") && !has("Boot sound") && !has("Keep the GPU off on a USB-C charger"));
+}
+
+#[test]
+fn the_overlay_is_set_up_on_its_page() {
+    let mut w = Window::open(Page::Overlay, NONE, laptop());
+    let blocks = |w: &Window| w.app.monitor.settings.blocks;
+    w.click("Complete");
+    assert_eq!(blocks(&w), Preset::Complete.blocks());
+    w.click("Clocks");
+    w.click("Battery");
+    assert!(!blocks(&w).clocks && blocks(&w).battery == gmatrix::overlay::Show::Always);
+    w.click("Overlay only in games");
+    assert!(w.app.monitor.settings.only_games && w.sent().is_empty(), "settings go to the monitor's file, not the service");
+    w.click("Allow");
+    assert!(matches!(w.only(), Command::CountFrames));
+}
+
+#[test]
+fn the_update_center_lists_what_asus_offers() {
+    let item = |title: &str, version: &str, installed: Option<&str>, status| Item::sample(title, version, installed, status);
+    let mut w = Window::open(Page::Settings, NONE, laptop());
+    assert!(!w.app.center.asked, "nothing is sent before the page is opened");
+    w.click("Update Center");
+    assert!(w.app.center.asked);
+    let found = Updates {
+        bios: vec![item("BIOS", "316", Some("310"), Status::New)],
+        drivers: vec![item("Audio", "6.1", Some("6.1"), Status::Updated), item("NumberPad", "17.0", None, Status::NotHere)],
+    };
+    *w.app.center.found.lock().unwrap() = Some((Ok(found), None));
+    w.frame(vec![]);
+    let has = |w: &Window, name: &str| w.names.iter().any(|(n, _)| n == name);
+    assert!(has(&w, "BIOS 316") && has(&w, "Audio 6.1") && !has(&w, "NumberPad 17.0"));
+    w.click("BIOS 316");
+    w.click("Show drivers for parts this laptop does not have");
+    assert!(has(&w, "NumberPad 17.0"));
+    w.click("Refresh");
+    assert!(w.app.center.found.lock().unwrap().is_none() && w.sent().is_empty());
+    *w.app.center.found.lock().unwrap() = Some((Err("No connection.".into()), None));
+    w.frame(vec![]);
+    assert!(!has(&w, "BIOS 316"));
+}
+
 /// Presses every control on every page. Skips those that open another program or a file window.
 #[test]
 fn nothing_crashes_when_everything_is_pressed() {
@@ -231,7 +310,7 @@ fn nothing_crashes_when_everything_is_pressed() {
 fn press_everything(page: Page, tab: device::Tab, snapshot: &Snapshot) {
     let mut w = Window::open(page, tab, snapshot.clone());
     let names: Vec<String> = w.names.iter().map(|n| n.0.clone()).collect();
-    for name in names.iter().filter(|n| !n.ends_with('\u{2026}') && *n != "Update Center") {
+    for name in names.iter().filter(|n| !n.ends_with('\u{2026}')) {
         (w.app.page, w.app.tab, w.app.question) = (page, tab, None);
         w.frame(vec![]);
         if w.names.iter().any(|(n, _)| n == name) {
@@ -248,7 +327,7 @@ fn polished_pages_send_the_right_commands() {
 
     let mut w = Window::open(Page::System, device::Tab::Audio, laptop());
     w.click("Mute speaker");
-    assert!(matches!(w.only(), Command::SetVolume(g_matrix::audio::End::Speaker, level) if level.muted));
+    assert!(matches!(w.only(), Command::SetVolume(gmatrix::audio::End::Speaker, level) if level.muted));
 
     w.click("Sound boost");
     assert!(matches!(w.only(), Command::SetBoost(true)));
@@ -285,7 +364,7 @@ fn every_page_works_on_other_laptops() {
         let mut s = laptop();
         (s.model, s.lights) = ("ASUS TUF Gaming A15 FA507NV".into(), Lights::Firmware);
         s.gpu_choices = vec![GpuMode::Eco, GpuMode::Standard];
-        s.gpu = Some(g_matrix::sensors::Gpu { name: "AMD Radeon RX 7600S".into(), load: 7, ..Default::default() });
+        s.gpu = Some(gmatrix::sensors::Gpu { name: "AMD Radeon RX 7600S".into(), load: 7, ..Default::default() });
         s
     };
     let zenbook = Snapshot { ready: true, model: "ASUS Zenbook 14 UX3405MA".into(), lights: Lights::Level, mode_supported: true, ..Default::default() };

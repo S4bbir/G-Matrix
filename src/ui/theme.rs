@@ -29,7 +29,7 @@ pub fn install(ctx: &egui::Context) {
     let folder = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
-    // ASUS laptops usually have the ROG font installed. It is not part of G-Matrix.
+    // ASUS laptops usually have the ROG font installed. It is not part of GMatrix.
     let rog = "ROGFonts-Regular.otf";
     let title = if std::path::Path::new(&format!(r"{folder}\Fonts\{rog}")).exists() { rog } else { "bahnschrift.ttf" };
     for (family, file, name) in [

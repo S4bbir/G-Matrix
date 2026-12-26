@@ -166,7 +166,7 @@ fn paint(shared: &Shared) {
     let mut listener = Listener::default();
     let mut stars = Stars { seed: std::process::id(), ..Default::default() };
     let mut adaptive: Option<Colors> = None;
-    let mut last: Option<(Colors, Instant)> = None;
+    let mut last: Option<((Colors, [bool; 2]), Instant)> = None;
     while shared.running.load(Ordering::Relaxed) {
         let scene = *shared.scene.lock().unwrap_or_else(|e| e.into_inner());
         let base = scene.light.colors[0];
@@ -187,8 +187,9 @@ fn paint(shared: &Shared) {
             },
         };
         set_now(Some(colors));
+        let on = [scene.light.states.awake, scene.light.other_states().awake];
         // Repeated now and then, because the keyboard forgets its colors when the laptop sleeps.
-        let due = last.is_none_or(|(c, at)| c != colors || at.elapsed() > Duration::from_secs(3));
+        let due = last.is_none_or(|(c, at)| c != (colors, on) || at.elapsed() > Duration::from_secs(3));
         if due {
             if canvas.is_none() || last.is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(10)) {
                 canvas = match Canvas::open() {
@@ -201,8 +202,8 @@ fn paint(shared: &Shared) {
                     }
                 };
             }
-            match canvas.as_ref().map(|c| c.show(&colors)) {
-                Some(Ok(())) => last = Some((colors, Instant::now())),
+            match canvas.as_ref().map(|c| c.show(&colors, on)) {
+                Some(Ok(())) => last = Some(((colors, on), Instant::now())),
                 _ => canvas = None,
             }
         }

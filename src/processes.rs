@@ -18,12 +18,12 @@ pub struct App {
     pub on_gpu: bool,
 }
 
-/// Parts of Windows and of G-Matrix that must never be stopped from here.
-const KEEP: [&str; 24] = [
+/// Parts of Windows and of GMatrix that must never be stopped from here.
+const KEEP: [&str; 25] = [
     "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe",
     "dwm.exe", "explorer.exe", "fontdrvhost.exe", "sihost.exe", "ctfmon.exe", "taskhostw.exe", "runtimebroker.exe",
     "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe", "textinputhost.exe", "applicationframehost.exe",
-    "nvcontainer.exe", "conhost.exe", "g-matrix.exe",
+    "nvcontainer.exe", "conhost.exe", "gmatrix.exe", "g-matrix.exe",
 ];
 pub fn is_protected(name: &str) -> bool {
     KEEP.contains(&name.to_ascii_lowercase().as_str())

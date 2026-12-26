@@ -1,8 +1,8 @@
-# G-Matrix
+# GMatrix
 
 A control centre for ASUS gaming laptops, written in Rust. It follows the layout of Armoury Crate and combines the laptop features of Armoury Crate and G-Helper. It is an independent app, not made or supported by ASUS, and uses its own name and icons. The laptop picture on the Home page is ASUS's product photo and belongs to ASUS, so ask ASUS before publishing it.
 
-Build it (see below) and run `target\release\g-matrix.exe`. It needs ASUS's System Control Interface driver, which ASUS laptops normally have.
+Download `gmatrix.exe` from the Releases page, or build it (see below). It needs ASUS's System Control Interface driver, which ASUS laptops normally have.
 
 **Close G-Helper and Armoury Crate first.** Two of these apps running together undo each other's settings.
 
@@ -12,36 +12,38 @@ Build it (see below) and run `target\release\g-matrix.exe`. It needs ASUS's Syst
 |---|---|
 | Home | A picture of the laptop with its live lighting; CPU, GPU, fan, memory and battery readings; Windows, Silent, Performance, Turbo and Manual modes |
 | Edit Manual Mode | Several manual modes, CPU power limits, Dynamic Boost, thermal target, GPU clock offsets, CPU boost, Windows power mode, a curve for each fan |
+| Overlay | Live readings on top of games: frame rate, temperatures, fans, chart, power, load, memory, battery, names and clocks; four presets, size, transparency, colors, only in games, shortcuts with Ctrl+Shift+Alt |
 | System Configuration | Windows key, special keys, Fn lock, touchpad, start-up sound, lid, 60 Hz on battery, panel overdrive, power mode sync |
 | Free up memory | Return unused memory, stop apps |
 | GPU Performance | Ultimate, Standard, Eco, Optimized; stop apps that use the GPU |
-| Lighting / Aura Sync | Static, breathing, strobing, color cycle, rainbow, starry night, music, music pulse, smart (temperature), adaptive color (screen), battery, GPU mode, gradient, four zones, off; when to light; turn off when unused |
+| Lighting / Aura Sync | Static, breathing, strobing, color cycle, rainbow, starry night, music, music pulse, smart (temperature), adaptive color (screen), battery, GPU mode, gradient, four zones, off; when to light, separately for keyboard and light bar; turn off when unused, separately for charger and battery |
 | Audio | Speaker and microphone volume and mute, live sound level, sound boost for quiet sound |
 | Power | Charge limit, charge to 100% once, battery report, modes for battery and mains power |
 | Key Assignment | New jobs for the ROG key, microphone key, Fn+F4, F5, C, V and E |
-| Resource Monitor | Charts, recording to CSV, a small window that stays on top |
+| Resource Monitor | Charts, recording to CSV |
+| Other | Memory for the integrated graphics, optimal display brightness, PCIe power saving, network in standby, NVIDIA services, USB-C charger, clamshell mode, hibernate time, always on top |
 | Scenario Profiles | Mode, refresh rate, GameVisual, lighting and Windows key for each app, undone when it closes |
 | Macros | Record, edit on a timeline, play, assign to a key |
 | Game Library | Finds Steam and Epic games with their covers, or add any program |
 | Display Settings | Nine GameVisual presets, refresh rate, brightness |
 | Feature Library | Stop and restart ASUS's background services |
+| Update Center | BIOS, firmware and drivers ASUS offers for this model, next to the installed versions. Sends ASUS only the model name, and opens downloads in the browser |
 
 ## Laptops
 
-Built and tested on a ROG Strix G16 (G614PH). Other ROG, TUF Gaming, Zenbook, Vivobook, ExpertBook and ProArt laptops are supported from G-Helper's public source and tested only against simulated laptops. G-Matrix asks the firmware what is there and hides most of what is not: a Zenbook, for example, gets modes, charge limit and backlight level, but usually no fan curves.
+Built and tested on a ROG Strix G16 (G614PH). Other ROG, TUF Gaming, Zenbook, Vivobook, ExpertBook and ProArt laptops are supported from G-Helper's public source and tested only against simulated laptops. GMatrix asks the firmware what is there and hides most of what is not: a Zenbook, for example, gets modes, charge limit and backlight level, but usually no fan curves.
 
 If something does not work, open **Settings > About > Compatibility report** on that laptop (or run `gmatrix-cli report`) and save the file. It has no serial number.
 
 ## What is left out
 
-- **FPS counter:** needs administrator-level tracing of other programs.
 - **Ryzen undervolting:** needs an extra kernel driver.
 - **AI noise cancelling, Aura Wallpaper, AI Aura:** part of ASUS's own software.
-- **ASUS content, promotions, user account and automatic updates:** ASUS's online services.
+- **ASUS content, promotions, user account and installing updates:** ASUS's online services.
 - **GPU power (TGP) limit:** this laptop has a setting, but its safe range is unknown.
 - **AniMe Matrix, Slash, XG Mobile, Ally, ScreenPad, mini-LED, and ASUS mice, keyboards and headsets:** not present on the laptop this was built on, so they could not be made or tested.
 
-GameVisual presets are G-Matrix's own color filters, not ASUS's color profiles.
+GameVisual presets are GMatrix's own color filters, not ASUS's color profiles.
 
 ## Safety
 
@@ -49,8 +51,8 @@ GameVisual presets are G-Matrix's own color filters, not ASUS's color profiles.
 - CPU power limits stay within 30-90 W sustained and 30-125 W boosted. The laptop does not report its real limits, so these are cautious choices.
 - Thin models get lower power limits than that.
 - Eco is refused while the screen runs on the dedicated GPU.
-- `g-matrix.exe --read-only` shows everything and changes nothing.
-- G-Matrix asks for administrator rights only for GPU clock offsets and ASUS services, one task at a time.
+- `gmatrix.exe --read-only` shows everything and changes nothing.
+- GMatrix asks for administrator rights only for GPU clock offsets, ASUS and NVIDIA services, and counting a game's frames, one task at a time.
 
 ## Command line
 
@@ -63,4 +65,4 @@ cargo test
 cargo build --release
 ```
 
-Settings are kept in `%APPDATA%\G-Matrix\config.json`. See [docs/FINDINGS.md](docs/FINDINGS.md) for how the laptop is controlled and what has been tested.
+Settings are kept in `%APPDATA%\GMatrix\config.json`. See [docs/FINDINGS.md](docs/FINDINGS.md) for how the laptop is controlled and what has been tested.

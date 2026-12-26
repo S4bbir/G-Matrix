@@ -1,4 +1,4 @@
-//! The icons, drawn for G-Matrix as SVG on a 24 by 24 grid.
+//! The icons, drawn for GMatrix as SVG on a 24 by 24 grid.
 //!
 //! `@f` is a solid shape and `@t` a faint one. Everything is white and gets its color when drawn.
 use eframe::egui::{Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect, Shape, TextureHandle, TextureOptions, emath::Rot2, pos2, vec2};

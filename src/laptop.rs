@@ -26,6 +26,9 @@ impl Laptop {
     pub fn tuf(&self) -> bool {
         self.is(&["TUF", "TX GAMING", "TX AIR"])
     }
+    pub fn strix(&self) -> bool {
+        self.is(&["STRIX", "SCAR"])
+    }
     pub fn proart(&self) -> bool {
         self.is(&["PROART"])
     }
@@ -39,7 +42,7 @@ impl Laptop {
             _ if self.proart() => "ProArt",
             _ if self.office() => "Zenbook, Vivobook or ExpertBook",
             _ if self.is(&["ZEPHYRUS"]) => "ROG Zephyrus",
-            _ if self.is(&["STRIX", "SCAR"]) => "ROG Strix",
+            _ if self.strix() => "ROG Strix",
             _ if self.is(&["FLOW"]) => "ROG Flow",
             _ if self.is(&["ROG"]) => "ROG",
             _ => "Other",

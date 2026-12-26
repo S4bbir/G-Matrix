@@ -1,8 +1,10 @@
-//! The G-Matrix window.
+//! The GMatrix window.
 mod device;
 mod home;
 mod icons;
 mod manual;
+mod monitor;
+mod updates;
 mod motion;
 pub mod overlay;
 mod pages;
@@ -12,7 +14,7 @@ mod theme;
 mod widgets;
 
 use eframe::egui::{self, Align2, CentralPanel, Color32, Frame, Id, Modal, Panel, Rect, RichText, Sense, Stroke, UiBuilder, ViewportCommand, pos2, vec2};
-use g_matrix::{
+use gmatrix::{
     gpu::GpuMode,
     processes,
     service::{Command, Handle, Snapshot},
@@ -39,11 +41,13 @@ pub enum Page {
     Macros,
     Library,
     Display,
+    /// The real-time monitor on top of games.
+    Overlay,
     Features,
     Settings,
 }
 impl Page {
-    pub const ALL: [(Page, &'static str); 12] = [
+    pub const ALL: [(Page, &'static str); 13] = [
         (Page::Home, "Home"),
         (Page::System, "System Settings"),
         (Page::Manual, "Edit Manual Mode"),
@@ -54,6 +58,7 @@ impl Page {
         (Page::Macros, "Macros"),
         (Page::Library, "Game Library"),
         (Page::Display, "Display Settings"),
+        (Page::Overlay, "Overlay"),
         (Page::Features, "Feature Library"),
         (Page::Settings, "Settings"),
     ];
@@ -68,7 +73,7 @@ impl Page {
 
 pub const HOME: (Page, device::Tab) = (Page::Home, device::Tab::Configuration);
 
-/// Finds `--page=name` or `--page=name:tab`.
+/// Finds `--page=name` or `--page=system:tab`.
 pub fn start_page(argument: &str) -> Option<(Page, device::Tab)> {
     let (page, tab) = argument.split_once(':').unwrap_or((argument, ""));
     let page = Page::ALL.iter().find(|(p, _)| format!("{p:?}").eq_ignore_ascii_case(page))?.0;
@@ -79,6 +84,8 @@ pub fn start_page(argument: &str) -> Option<(Page, device::Tab)> {
 #[derive(Clone)]
 enum Question {
     Gpu(GpuMode),
+    /// A choice and its name.
+    GraphicsMemory(usize, String),
     Restart,
     StopApp(processes::App),
     StopGpuApps,
@@ -105,8 +112,11 @@ pub struct App {
     trying: Option<(usize, Instant)>,
     settings_tab: u8,
     manual: manual::Editor,
+    monitor: monitor::Monitor,
+    center: updates::Center,
+    on_top: bool,
     /// Lighting being edited, and when it was sent.
-    light: Option<(g_matrix::aura::Lighting, Option<Instant>)>,
+    light: Option<(gmatrix::aura::Lighting, Option<Instant>)>,
     limit: Option<u8>,
     /// Which readings the resource monitor draws.
     charts: [bool; 9],
@@ -130,7 +140,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, read_only: bool, start_hidden: bool, start: (Page, device::Tab)) -> Self {
         theme::install(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        let service = g_matrix::service::start(read_only, move || ctx.request_repaint());
+        let service = gmatrix::service::start(read_only, move || ctx.request_repaint());
         let tray = build_tray(&service, &cc.egui_ctx);
         Self::with_service(service, tray, start_hidden, start)
     }
@@ -150,8 +160,11 @@ impl App {
             covers: Default::default(),
             recording_since: None,
             trying: None,
-            settings_tab: 0,
+            settings_tab: std::env::args().any(|a| a == "--page=settings:updates") as u8,
             manual: Default::default(),
+            monitor: Default::default(),
+            center: Default::default(),
+            on_top: false,
             light: None,
             limit: None,
             charts: [false, true, true, false, false, true, false, false, false],
@@ -203,6 +216,7 @@ impl App {
                     (Page::Macros, Icon::Macro),
                     (Page::Library, Icon::Library),
                     (Page::Display, Icon::Display),
+                    (Page::Overlay, Icon::Gauge),
                 ],
             ),
         ];
@@ -352,7 +366,13 @@ impl App {
         let Some(question) = self.question.clone() else { return };
         let app = if let Question::StopApp(app) = &question { app.name.clone() } else { String::new() };
         let stop_one = format!("Stop {app}?");
+        let memory = if let Question::GraphicsMemory(_, name) = &question { format!("Set the graphics memory to {name}?") } else { String::new() };
         let (heading, body, action) = match &question {
+            Question::GraphicsMemory(..) => (
+                memory.as_str(),
+                "The rest of the laptop's memory gets smaller by this much. It takes effect after a restart.",
+                "Change size",
+            ),
             Question::StopApp(_) => (stop_one.as_str(), "Anything you have not saved in it is lost.", "Stop app"),
             Question::StopGpuApps => (
                 "Stop all apps using the GPU?",
@@ -413,6 +433,7 @@ impl App {
             if yes {
                 self.service.send(match question {
                     Question::Gpu(mode) => Command::SetGpu(mode),
+                    Question::GraphicsMemory(choice, _) => Command::SetExtra(gmatrix::service::Extra::GraphicsMemory(choice)),
                     Question::Restart => Command::Restart,
                     Question::StopApp(app) => Command::StopApp(app),
                     Question::StopGpuApps => Command::StopGpuApps,
@@ -470,6 +491,11 @@ impl eframe::App for App {
 impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.snap = self.service.snapshot();
+        if self.snap.config.always_on_top != self.on_top {
+            self.on_top = self.snap.config.always_on_top;
+            let level = if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+            ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(level));
+        }
         let ctx = ui.ctx().clone();
         Panel::left("navigation")
             .exact_size(motion::glide(&ctx, Id::unique("rail width"), if self.narrow { 42.0 } else { 186.0 }, 18.0, 0.5))
@@ -509,6 +535,7 @@ impl App {
                         Page::System => self.system(ui),
                         Page::Manual => self.manual_mode(ui),
                         Page::Lights => self.light_settings(ui),
+                        Page::Overlay => self.overlay_page(ui),
                         Page::Devices => self.devices(ui),
                         Page::Aura => self.aura(ui),
                         Page::Scenario => self.scenarios(ui),
@@ -538,9 +565,9 @@ static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 
 fn build_tray(service: &Handle, ctx: &egui::Context) -> Option<TrayIcon> {
     let menu = Menu::new();
-    menu.append(&MenuItem::with_id("open", "Open G-Matrix", true, None)).ok()?;
+    menu.append(&MenuItem::with_id("open", "Open GMatrix", true, None)).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
-    for mode in g_matrix::tuning::Profile::built_in() {
+    for mode in gmatrix::tuning::Profile::built_in() {
         menu.append(&MenuItem::with_id(mode.id.to_string(), format!("{} mode", mode.name), true, None)).ok()?;
     }
     menu.append(&PredefinedMenuItem::separator()).ok()?;
@@ -570,7 +597,7 @@ fn build_tray(service: &Handle, ctx: &egui::Context) -> Option<TrayIcon> {
         }
     }));
     TrayIconBuilder::new()
-        .with_tooltip("G-Matrix")
+        .with_tooltip("GMatrix")
         .with_icon(tray_icon::Icon::from_rgba(crate::icon::rgba(32), 32, 32).ok()?)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)

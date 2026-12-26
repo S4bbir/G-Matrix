@@ -30,8 +30,7 @@ fn is_built_in(tech: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
     .contains(&tech)
 }
 
-/// The Windows name (`\\.\DISPLAY1`) of the active built-in screen.
-fn built_in_name() -> Option<String> {
+fn active_paths() -> Option<Vec<DISPLAYCONFIG_PATH_INFO>> {
     unsafe {
         let (mut paths_n, mut modes_n) = (0, 0);
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_n, &mut modes_n) != ERROR_SUCCESS {
@@ -51,6 +50,19 @@ fn built_in_name() -> Option<String> {
             return None;
         }
         paths.truncate(paths_n as usize);
+        Some(paths)
+    }
+}
+
+/// Whether a monitor or TV is in use.
+pub fn external_screen() -> bool {
+    active_paths().is_some_and(|paths| paths.iter().any(|p| !is_built_in(p.targetInfo.outputTechnology)))
+}
+
+/// The Windows name (`\\.\DISPLAY1`) of the active built-in screen.
+fn built_in_name() -> Option<String> {
+    unsafe {
+        let paths = active_paths()?;
         let path = paths.iter().find(|p| is_built_in(p.targetInfo.outputTechnology))?;
         let mut name: DISPLAYCONFIG_SOURCE_DEVICE_NAME = mem::zeroed();
         name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;

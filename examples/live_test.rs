@@ -1,7 +1,7 @@
 //! Changes the safe settings on this laptop, checks each one, and puts them back.
 //! No power limits, fan curves, charge limit, graphics mode or clocks.
 //! Run with: cargo run --release --example live_test
-use g_matrix::{
+use gmatrix::{
     aura::{Effect, Lighting},
     service::{Command, Service, Snapshot},
     tuning, visual::Visual, windows_power::{self, PowerMode},
@@ -68,7 +68,7 @@ fn main() {
         let other = if now > 60 { now - 30 } else { now + 30 };
         for (name, v) in [("Screen brightness", other), ("Screen brightness restored", now)] {
             t.step(name, Command::SetScreenBrightness(v), |_| {
-                let seen = g_matrix::visual::brightness();
+                let seen = gmatrix::visual::brightness();
                 (seen == Some(v), format!("wanted {v}, reads {seen:?}"))
             });
         }

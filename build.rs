@@ -33,12 +33,12 @@ fn ico(sizes: &[u32]) -> Vec<u8> {
 fn main() {
     println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
-    let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("g-matrix.ico");
+    let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("gmatrix.ico");
     fs::write(&path, ico(&[16, 24, 32, 48, 64, 256])).unwrap();
     winresource::WindowsResource::new()
         .set_icon(path.to_str().unwrap())
-        .set("ProductName", "G-Matrix")
-        .set("FileDescription", "G-Matrix")
+        .set("ProductName", "GMatrix")
+        .set("FileDescription", "GMatrix")
         .compile()
         .unwrap();
 }

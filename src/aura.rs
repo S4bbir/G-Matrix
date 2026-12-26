@@ -88,12 +88,48 @@ pub struct Setup {
     white: bool,
     store_states: bool,
     proart: bool,
+    pub others: Others,
+}
+
+/// The lights a laptop has besides its keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Others {
+    #[default]
+    None,
+    Bar,
+    Logo,
+    Several,
+}
+impl Others {
+    /// From byte 13 of the keyboard's answer: 1 logo, 2 light bar, 10 and 80 lights at the back.
+    fn find(laptop: &Laptop, answer: Option<&[u8]>) -> Self {
+        let Some(parts) = answer.and_then(|a| a.get(13)) else {
+            return if laptop.strix() { Others::Bar } else { Others::None };
+        };
+        match parts & 0x93 {
+            // Older Strix models do not tell.
+            0 if laptop.strix() => Others::Several,
+            0 => Others::None,
+            1 => Others::Logo,
+            2 => Others::Bar,
+            _ => Others::Several,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Others::None => "",
+            Others::Bar => "Light bar",
+            Others::Logo => "Logo",
+            Others::Several => "Light bar, logo and lid",
+        }
+    }
 }
 impl Setup {
     pub fn find(laptop: &Laptop, found: firmware_light::Found, devices: &[hid::Info]) -> Self {
         let usb = is_lit(devices);
         // Until the keyboard has answered, a lamp list is the sign of several zones.
-        let zones = *ZONES.get().unwrap_or(&devices.iter().any(|d| d.usage_page == 0x59));
+        let answer = ANSWER.get().map(Vec::as_slice);
+        let zones = answer.map_or(devices.iter().any(|d| d.usage_page == 0x59), |a| matches!(a.get(9), Some(2 | 3)));
         let lights = Lights::choose(laptop, found, usb, zones);
         Self {
             lights,
@@ -102,21 +138,23 @@ impl Setup {
             white: laptop.white_light(),
             store_states: !laptop.keeps_no_light_states(),
             proart: laptop.proart(),
+            others: if usb { Others::find(laptop, answer) } else { Others::None },
         }
     }
 }
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
-static ZONES: OnceLock<bool> = OnceLock::new();
+/// What the keyboard said about itself.
+static ANSWER: OnceLock<Vec<u8>> = OnceLock::new();
 pub fn use_setup(setup: Setup) {
     *SETUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(setup);
 }
 fn setup() -> Setup {
     SETUP.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
 }
-/// Asks the keyboard once whether it has several zones. Its answer has 2 for zones, 3 for single keys.
-pub fn ask_for_zones() {
-    if ZONES.get().is_none() && let Ok(answer) = describe() && answer.starts_with(&[REPORT_LIGHTING, 0x05, 0x20, 0x31]) {
-        let _ = ZONES.set(matches!(answer.get(9), Some(2 | 3)));
+/// Asks the keyboard once what it has. Byte 9 of its answer is 2 for zones, 3 for single keys.
+pub fn ask_for_parts() {
+    if ANSWER.get().is_none() && let Ok(answer) = describe() && answer.starts_with(&[REPORT_LIGHTING, 0x05, 0x20, 0x31]) {
+        let _ = ANSWER.set(answer);
     }
 }
 
@@ -127,7 +165,7 @@ pub enum Effect {
     Strobe,
     ColorCycle,
     Rainbow,
-    // G-Matrix works out the ones from here to `Zones` itself, so it needs to stay open.
+    // GMatrix works out the ones from here to `Zones` itself, so it needs to stay open.
     Starry,
     Music,
     Heatmap,
@@ -248,26 +286,36 @@ pub struct States {
     pub awake: bool,
     pub sleep: bool,
     pub shutdown: bool,
+    /// Also on battery while awake.
+    pub battery: bool,
 }
 impl Default for States {
     fn default() -> Self {
-        Self { boot: true, awake: true, sleep: true, shutdown: true }
+        Self { boot: true, awake: true, sleep: true, shutdown: true, battery: true }
+    }
+}
+impl States {
+    fn powered(self, plugged_in: bool) -> Self {
+        Self { awake: self.awake && (plugged_in || self.battery), ..self }
     }
 }
 
 /// Keyboard and logo share the first byte; light bar, lid and rear follow.
-pub fn states_packet(s: States) -> Vec<u8> {
-    let bits = |table: [u8; 4]| {
+pub fn states_packet(keys: States, others: States) -> Vec<u8> {
+    let bits = |s: States, table: [u8; 4]| {
         [s.boot, s.awake, s.sleep, s.shutdown].iter().zip(table).filter(|(on, _)| **on).fold(0, |b, (_, bit)| b | bit)
     };
-    let quarter = bits([0x11, 0x22, 0x44, 0x88]);
-    vec![REPORT_LIGHTING, 0xBD, 0x01, bits([0x03, 0x0C, 0x30, 0xC0]), bits([0x02, 0x05, 0x08, 0x10]), quarter, quarter, 0xFF]
+    let first = bits(keys, [0x02, 0x08, 0x20, 0x80]) | bits(others, [0x01, 0x04, 0x10, 0x40]);
+    let quarter = bits(others, [0x11, 0x22, 0x44, 0x88]);
+    vec![REPORT_LIGHTING, 0xBD, 0x01, first, bits(others, [0x02, 0x05, 0x08, 0x10]), quarter, quarter, 0xFF]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lighting {
     pub states: States,
+    /// The light bar, logo and lid, when they differ from the keyboard.
+    pub others: Option<States>,
     pub effect: Effect,
     pub speed: Speed,
     /// 0 (off) to 3.
@@ -278,11 +326,25 @@ impl Default for Lighting {
     fn default() -> Self {
         Self {
             states: States::default(),
+            others: None,
             effect: Effect::Static,
             speed: Speed::Medium,
             brightness: 2,
             colors: [[255, 0, 20], [255, 60, 0], [160, 0, 255], [0, 80, 255]],
         }
+    }
+}
+
+impl Lighting {
+    pub fn other_states(&self) -> States {
+        self.others.unwrap_or(self.states)
+    }
+    /// The light as it should be with this power supply.
+    pub fn powered(self, plugged_in: bool) -> Self {
+        Self { states: self.states.powered(plugged_in), others: self.others.map(|s| s.powered(plugged_in)), ..self }
+    }
+    pub fn depends_on_power(&self) -> bool {
+        !self.states.battery || !self.other_states().battery
     }
 }
 
@@ -383,7 +445,7 @@ fn apply_usb(light: &Lighting, white: bool) -> Result<()> {
     let light = &Lighting { colors: if white { [[255, 0, 0]; 4] } else { light.colors }, ..*light };
     let device = open(USAGE_LIGHTING)?;
     greet(&device)?;
-    tell(&device, &states_packet(light.states))?;
+    tell(&device, &states_packet(light.states, light.other_states()))?;
     if !light.effect.is_live() {
         crate::lamps::release()?;
         for packet in packets(light) {
@@ -531,9 +593,11 @@ mod tests {
 
     #[test]
     fn light_states_match_the_firmware_bits() {
-        assert_eq!(states_packet(States::default())[3..7], [0xFF, 0x1F, 0xFF, 0xFF]);
-        let awake = States { boot: false, awake: true, sleep: false, shutdown: false };
-        assert_eq!(states_packet(awake)[3..7], [0x0C, 0x05, 0x22, 0x22]);
+        assert_eq!(states_packet(States::default(), States::default())[3..7], [0xFF, 0x1F, 0xFF, 0xFF]);
+        let awake = States { boot: false, awake: true, sleep: false, shutdown: false, battery: false };
+        assert_eq!(states_packet(awake, awake)[3..7], [0x0C, 0x05, 0x22, 0x22]);
+        assert_eq!(states_packet(awake, awake.powered(false))[3..7], [0x08, 0, 0, 0], "the light bar can be off alone");
+        assert_eq!(states_packet(awake.powered(false), awake.powered(true))[3..7], [0x04, 0x05, 0x22, 0x22]);
         assert_eq!((heat_color(20), heat_color(95)), ([0, 255, 0], [255, 0, 0]));
     }
 
@@ -556,6 +620,19 @@ mod tests {
         for lights in [Lights::White, Lights::Firmware, Lights::Single, Lights::Zones] {
             assert!(lights.effects().contains(&Effect::Static) && lights.effects().contains(&Effect::Dark));
         }
+    }
+
+    #[test]
+    fn other_lights_are_told_by_the_keyboard() {
+        let found = |model: &str, parts: Option<u8>| {
+            let answer = parts.map(|p| [&[0; 13][..], &[p]].concat());
+            Others::find(&Laptop::new(model, ""), answer.as_deref())
+        };
+        assert_eq!(found("ROG Strix G16 G614PH", Some(2)), Others::Bar);
+        assert_eq!(found("ROG Strix G16 G614PH", None), Others::Bar);
+        assert_eq!(found("ROG Strix G15 G513QM", Some(0)), Others::Several);
+        assert_eq!(found("ROG Zephyrus G14 GA402RJ", Some(0)), Others::None);
+        assert_eq!(found("ROG Zephyrus Duo", Some(0x81)), Others::Several);
     }
 
     #[test]

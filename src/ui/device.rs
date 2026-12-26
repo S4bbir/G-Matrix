@@ -1,13 +1,13 @@
 //! System Settings: the laptop's own page and its tabs.
 use super::{App, Question, icons::{self, Icon}, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use g_matrix::{
+use gmatrix::{
     audio::{End, Level, Meter},
-    aura::{Effect, Lighting, Lights, Speed},
+    aura::{Effect, Lighting, Lights, Others, Speed},
     config::{Action, KEYS},
     gpu::GpuMode,
     painter::{self, Scene},
-    service::{Command, HISTORY, Sample},
+    service::{Command, Extra, HISTORY, Sample},
 };
 use std::time::{Duration, Instant};
 
@@ -23,9 +23,10 @@ pub enum Tab {
     Power,
     Keys,
     Monitor,
+    Other,
 }
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 8] = [
+    pub const ALL: [(Tab, &'static str); 9] = [
         (Tab::Configuration, "System Configuration"),
         (Tab::Memory, "Free up memory"),
         (Tab::Gpu, "GPU Performance"),
@@ -34,7 +35,28 @@ impl Tab {
         (Tab::Power, "Power"),
         (Tab::Keys, "Key Assignment"),
         (Tab::Monitor, "Resource Monitor"),
+        (Tab::Other, "Other"),
     ];
+}
+
+fn duration(seconds: u32) -> String {
+    match seconds {
+        0 => "Never".into(),
+        s if s < 60 => format!("{s} seconds"),
+        60 => "1 minute".into(),
+        s if s < 3600 => format!("{} minutes", s / 60),
+        3600 => "1 hour".into(),
+        s => format!("{} hours", s / 3600),
+    }
+}
+
+/// A list to pick one value from. A value from elsewhere is shown too.
+fn pick<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &[T], name: impl Fn(T) -> String) {
+    ComboBox::from_id_salt(id).width(130.0).selected_text(name(*value)).show_ui(ui, |ui| {
+        for v in all {
+            ui.selectable_value(value, *v, name(*v));
+        }
+    });
 }
 
 const LINES: [Color32; 9] = [
@@ -105,6 +127,7 @@ impl App {
             Tab::Power => self.power(ui),
             Tab::Keys => self.keys(ui),
             Tab::Monitor => self.monitor(ui),
+            Tab::Other => self.other(ui),
         }
     }
 
@@ -281,7 +304,7 @@ impl App {
     pub(super) fn lighting(&mut self, ui: &mut Ui) {
         let lights = self.snap.lights;
         if lights == Lights::None {
-            muted(ui, "No keyboard light was found that G-Matrix can control.");
+            muted(ui, "No keyboard light was found that GMatrix can control.");
             return;
         }
         let effects = lights.effects();
@@ -342,7 +365,7 @@ impl App {
             self.page = super::Page::Lights;
         }
         if button_at(ui, Rect::from_min_size(pos2(right + half + 14.0, area.top()), vec2(half, 25.0)), "Reset to default").clicked() {
-            light = Lighting { states: light.states, ..Default::default() };
+            light = Lighting { states: light.states, others: light.others, ..Default::default() };
         }
         let panel = Rect::from_min_max(pos2(right, area.top() + 38.0), pos2(area.right(), area.top() + 410.0));
         ui.painter().rect(panel, 0.0, WELL, Stroke::new(1.0, LINE), StrokeKind::Inside);
@@ -382,7 +405,7 @@ impl App {
             light.brightness = level as u8;
         });
         if light.effect.is_live() && !effects.is_empty() {
-            muted(ui, "G-Matrix draws this effect, so keep it open. It can stay in the tray.");
+            muted(ui, "GMatrix draws this effect, so keep it open. It can stay in the tray.");
         }
         // Applied when the mouse is released, so dragging does not flood the keyboard.
         if light != before {
@@ -402,45 +425,137 @@ impl App {
         ui.label("Select and set your light zone status based on the system state.");
         ui.add_space(10.0);
         let mut light = self.snap.config.lighting;
-        let st = &mut light.states;
-        for (name, about, on) in [
-            ("Boot up", "While the laptop starts.", &mut st.boot),
-            ("Awake", "While you use the laptop.", &mut st.awake),
-            ("Sleep", "While the laptop sleeps.", &mut st.sleep),
-            ("Shut down", "While the laptop turns off.", &mut st.shutdown),
-        ] {
-            if toggle_row(ui, name, about, *on) {
-                *on = !*on;
-            }
-            ui.add_space(8.0);
+        let mut other = light.other_states();
+        let others = self.snap.other_lights;
+        let groups = [("Keyboard", &mut light.states), (others.name(), &mut other)];
+        for (name, st) in groups.into_iter().take(if others == Others::None { 1 } else { 2 }) {
+            section(ui, name);
+            ui.push_id(name, |ui| framed(ui, |ui| {
+                let states = [
+                    ("Boot up", "While the laptop starts", &mut st.boot),
+                    ("Awake", "While you use the laptop", &mut st.awake),
+                    ("Battery", "Also awake on battery", &mut st.battery),
+                    ("Sleep", "While the laptop sleeps", &mut st.sleep),
+                    ("Shut down", "While the laptop turns off", &mut st.shutdown),
+                ];
+                ui.columns(states.len(), |columns| {
+                    for (ui, (state, about, on)) in columns.iter_mut().zip(states) {
+                        if check(ui, state, *on, RED) {
+                            *on = !*on;
+                        }
+                        muted(ui, about);
+                    }
+                });
+            }));
+            ui.add_space(12.0);
+        }
+        let saved = self.snap.config.lighting;
+        if others != Others::None && (light.states != saved.states || other != saved.other_states()) {
+            // From the first change on, the two no longer follow each other.
+            light.others = Some(other);
         }
         if light != self.snap.config.lighting {
             self.send(Command::SetLighting(light));
         }
-        ui.add_space(6.0);
-        section(ui, "Lighting Sleep Mode");
-        let c = &self.snap.config;
-        let (mut seconds, mut battery_only) = (c.light_timeout, c.light_timeout_battery_only);
-        let name = |s: u32| match s {
-            0 => "Never".to_string(),
-            s if s < 60 => format!("{s} seconds"),
-            60 => "1 minute".into(),
-            s => format!("{} minutes", s / 60),
-        };
-        muted(ui, "Turn off lighting after");
-        ui.horizontal(|ui| {
-            ComboBox::from_id_salt("light timeout").width(140.0).selected_text(name(seconds)).show_ui(ui, |ui| {
-                for s in [0, 15, 30, 60, 120, 300, 600] {
-                    ui.selectable_value(&mut seconds, s, name(s));
-                }
-            });
-            if check(ui, "Only on battery", battery_only, RED) {
-                battery_only = !battery_only;
-            }
-        });
-        if (seconds, battery_only) != (c.light_timeout, c.light_timeout_battery_only) {
-            self.send(Command::SetLightTimeout { seconds, battery_only });
+        section(ui, "Backlight timeout");
+        let mut timeouts = self.snap.config.light_timeouts;
+        for (i, name, about) in [(0, "When plugged in", "Turns the lights off when you have not used the keyboard or mouse for this long."), (1, "On battery", "The same while the laptop runs on battery.")] {
+            row(ui, name, about, 150.0, |ui| pick(ui, "light timeout", &mut timeouts[i], &[0, 15, 30, 60, 120, 300, 600], |s| duration(s)));
         }
+        if timeouts != self.snap.config.light_timeouts {
+            self.send(Command::SetLightTimeouts(timeouts));
+        }
+    }
+
+    /// Small settings of the laptop and of Windows. Those this laptop does not have are left out.
+    fn other(&mut self, ui: &mut Ui) {
+        let (x, c) = (self.snap.extras.clone(), self.snap.config.clone());
+        let mut send = vec![];
+        section(ui, "Display and graphics");
+        if let Some(memory) = &x.graphics_memory {
+            let mut choice = x.memory_chosen.or(memory.current).unwrap_or(usize::MAX);
+            let before = choice;
+            let all: Vec<usize> = (0..memory.choices.len()).collect();
+            let about = if x.memory_chosen.is_some() { "Restart the laptop to use the new size." } else { "Taken from the laptop's memory for the processor's own graphics. A change needs a restart." };
+            let mut restart = false;
+            row(ui, "Memory for the integrated graphics", about, 250.0, |ui| {
+                pick(ui, "graphics memory", &mut choice, &all, |i| memory.choices.get(i).map_or("Unknown".into(), |m| m.name()));
+                restart = x.memory_chosen.is_some() && button(ui, "Restart now").clicked();
+            });
+            if choice != before {
+                self.question = Some(Question::GraphicsMemory(choice, memory.choices[choice].name()));
+            }
+            if restart {
+                self.question = Some(Question::Restart);
+            }
+        }
+        if let Some(now) = x.optimal_brightness {
+            let mut choice = now;
+            row(ui, "Optimal display brightness", "The screen saves power by dimming dark pictures.", 150.0, |ui| {
+                pick(ui, "optimal brightness", &mut choice, &[0, 1, 2], |i| ["Off", "Always", "On battery"][i.min(2) as usize].into())
+            });
+            if choice != now {
+                send.push(Command::SetExtra(Extra::OptimalBrightness(choice)));
+            }
+        }
+        if let Some(on) = self.snap.overdrive {
+            if toggle_row(ui, "Turn off screen overdrive", "Overdrive sharpens fast motion, but can leave bright trails.", !on) {
+                send.push(Command::SetOverdrive(!on));
+            }
+        }
+        if self.snap.gpu_choices.contains(&GpuMode::Eco) {
+            if x.nvidia_services && toggle_row(ui, "Stop NVIDIA's services while the GPU is off", "They start again with the GPU. Windows asks for your approval each time.", c.nvidia_services) {
+                send.push(Command::SetExtra(Extra::NvidiaServices(!c.nvidia_services)));
+            }
+            if x.nvidia_services && toggle_row(ui, "Stop all apps that use the GPU when switching to Eco", "They are closed without asking, so save your work before you switch.", c.stop_gpu_apps) {
+                send.push(Command::SetExtra(Extra::StopGpuApps(!c.stop_gpu_apps)));
+            }
+            if x.tells_charger && toggle_row(ui, "Keep the GPU off on a USB-C charger", "For the Optimized graphics mode. The laptop's own charger still turns the GPU on.", c.eco_on_usb_c) {
+                send.push(Command::SetExtra(Extra::EcoOnUsbC(!c.eco_on_usb_c)));
+            }
+        }
+        ui.add_space(12.0);
+        section(ui, "Power and sleep");
+        if let Some(off) = x.link_saving_off {
+            if toggle_row(ui, "Turn off PCIe power saving while plugged in", "Windows' Link State Power Management. Off can prevent small stutters.", off) {
+                send.push(Command::SetExtra(Extra::LinkSavingOff(!off)));
+            }
+        }
+        if let Some(off) = x.standby_network_off {
+            if toggle_row(ui, "Turn off the network in Modern Standby", "Saves battery while the laptop sleeps, but no mail or messages arrive.", off) {
+                send.push(Command::SetExtra(Extra::StandbyNetworkOff(!off)));
+            }
+        }
+        if toggle_row(ui, "Automatic clamshell mode", "With a monitor and the charger connected, closing the lid does not put the laptop to sleep.", c.clamshell) {
+            send.push(Command::SetExtra(Extra::Clamshell(!c.clamshell)));
+        }
+        match x.hibernate_after {
+            Some(now) => {
+                let mut minutes = now;
+                row(ui, "Hibernate after sleeping on battery for", "The laptop then uses no battery at all, and starts a little slower.", 150.0, |ui| {
+                    pick(ui, "hibernate", &mut minutes, &[0, 15, 30, 60, 120, 180, 360, 720, 1440], |m| if m == 0 { "Off".into() } else { duration(m * 60) })
+                });
+                if minutes != now {
+                    send.push(Command::SetExtra(Extra::HibernateAfter(minutes)));
+                }
+            }
+            None => {
+                row(ui, "Hibernate after sleeping on battery", "Hibernation is turned off in Windows.", 10.0, |_| {});
+            }
+        }
+        ui.add_space(12.0);
+        section(ui, "Sound and window");
+        if let Some(on) = self.snap.boot_sound {
+            if toggle_row(ui, "Boot sound", "The sound the laptop makes when it turns on.", on) {
+                send.push(Command::SetBootSound(!on));
+            }
+        }
+        if toggle_row(ui, "Keep GMatrix above other windows", "The window stays visible while you work in other apps.", c.always_on_top) {
+            send.push(Command::SetExtra(Extra::AlwaysOnTop(!c.always_on_top)));
+        }
+        send.into_iter().for_each(|command| self.send(command));
+        ui.add_space(12.0);
+        self.asus_services(ui);
     }
 
     fn audio(&mut self, ui: &mut Ui) {
@@ -605,7 +720,7 @@ impl App {
         section(ui, "Special keys");
         if !self.snap.config.special_keys {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("G-Matrix is not using the special keys yet.").color(WARN));
+                ui.label(egui::RichText::new("GMatrix is not using the special keys yet.").color(WARN));
                 if button(ui, "Turn on").clicked() {
                     self.send(Command::SetSpecialKeys(true));
                 }
@@ -655,7 +770,7 @@ impl App {
                 if button(ui, if logging { "Stop recording" } else { "Record\u{2026}" }).clicked() {
                     if logging {
                         self.send(Command::LogTo(None));
-                    } else if let Some(path) = rfd::FileDialog::new().set_file_name("G-Matrix readings.csv").add_filter("CSV file", &["csv"]).save_file() {
+                    } else if let Some(path) = rfd::FileDialog::new().set_file_name("GMatrix readings.csv").add_filter("CSV file", &["csv"]).save_file() {
                         self.send(Command::LogTo(Some(path)));
                     }
                 }
@@ -689,8 +804,8 @@ impl App {
         });
         muted(ui, format!("Each line has its own scale: usage to 100%, temperature to {:.0}\u{b0}C, CPU to {:.0} MHz, GPU to {:.0} MHz and {:.0} W.", Sample::SCALE[2], Sample::SCALE[1], Sample::SCALE[4], Sample::SCALE[6]));
         ui.add_space(8.0);
-        if toggle_row(ui, "Real-time monitor", "A small window with live readings that stays on top. Clicks pass through it.", self.snap.overlay) {
-            self.send(Command::SetOverlay(!self.snap.overlay));
+        if row(ui, "Overlay", "Live readings on top of games. Choose what it shows, its size and its colors.", 140.0, |ui| button(ui, "Open").clicked()) {
+            self.page = super::Page::Overlay;
         }
     }
 }

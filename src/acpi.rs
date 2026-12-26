@@ -51,7 +51,15 @@ pub mod id {
     pub const LIGHT_COLOR_2: u32 = 0x0010_005A;
     pub const LIGHT_STATES: u32 = 0x0010_0057;
 
-    pub const ALL: [(&str, u32); 34] = [
+    /// The panel dims itself to save power: 0 off, 1 on.
+    pub const OPTIMAL_BRIGHTNESS: u32 = 0x0005_002A;
+    /// Bit 0: the round plug, bit 1: USB-C.
+    pub const CHARGER: u32 = 0x0012_006C;
+    /// Memory for the processor's own graphics: an older list of fixed sizes, and one the firmware tells.
+    pub const GRAPHICS_MEMORY_OLD: u32 = 0x0006_00C1;
+    pub const GRAPHICS_MEMORY: u32 = 0x0006_00C4;
+
+    pub const ALL: [(&str, u32); 38] = [
         ("Operating mode", PERFORMANCE_MODE), ("Operating mode (office)", OFFICE_MODE),
         ("GPU eco", GPU_ECO), ("GPU eco (office)", OFFICE_GPU_ECO), ("GPU switch", GPU_MUX), ("GPU switch (office)", OFFICE_GPU_MUX),
         ("Charge limit", CHARGE_LIMIT), ("Panel overdrive", PANEL_OVERDRIVE), ("Start-up sound", BOOT_SOUND), ("Fn lock", FN_LOCK),
@@ -61,12 +69,17 @@ pub mod id {
         ("CPU fan curve", CPU_CURVE), ("GPU fan curve", GPU_CURVE), ("Middle fan curve", MID_CURVE),
         ("Light level", LIGHT_LEVEL), ("Light color", LIGHT_COLOR), ("Light color 2", LIGHT_COLOR_2), ("Light states", LIGHT_STATES),
         ("Backlight set-up", 0x0005_002F), ("Overdrive support", 0x0005_0020), ("XG Mobile", 0x0009_0018), ("Screen connection", 0x0009_0030),
+        ("Optimal brightness", OPTIMAL_BRIGHTNESS), ("Charger", CHARGER), ("Graphics memory (old)", GRAPHICS_MEMORY_OLD), ("Graphics memory", GRAPHICS_MEMORY),
     ];
 }
 
 pub trait Acpi: Send {
     fn read(&self, device: u32, arg: u32) -> Result<[u8; 16]>;
     fn write(&self, device: u32, payload: &[u8]) -> Result<()>;
+    /// The few devices that answer with a list.
+    fn read_long(&self, _device: u32) -> Result<[u8; 64]> {
+        Err("This laptop gives no long answers.".into())
+    }
 
     /// The value of a device, or `None` when this laptop does not have it.
     fn value(&self, device: u32) -> Option<u16> {
@@ -118,8 +131,8 @@ impl Driver {
         Ok(Self(handle))
     }
 
-    fn call(&self, packet: &[u8]) -> Result<[u8; 16]> {
-        let mut out = [0u8; 16];
+    fn call<const N: usize>(&self, packet: &[u8]) -> Result<[u8; N]> {
+        let mut out = [0u8; N];
         let mut returned = 0u32;
         let ok = unsafe {
             DeviceIoControl(
@@ -143,7 +156,7 @@ impl Driver {
 impl Driver {
     /// Tells the firmware that an app is listening. Some models send no special keys before this.
     pub fn greet(&self) {
-        let _ = self.call(b"INIT\x08\0\0\0\0\0\0\0\0\0\0\0");
+        let _ = self.call::<16>(b"INIT\x08\0\0\0\0\0\0\0\0\0\0\0");
     }
 }
 
@@ -157,8 +170,11 @@ impl Acpi for Driver {
     fn read(&self, device: u32, arg: u32) -> Result<[u8; 16]> {
         self.call(&encode(b"DSTS", device, &arg.to_le_bytes()))
     }
+    fn read_long(&self, device: u32) -> Result<[u8; 64]> {
+        self.call(&encode(b"DSTS", device, &[0; 8]))
+    }
     fn write(&self, device: u32, payload: &[u8]) -> Result<()> {
-        let out = self.call(&encode(b"DEVS", device, payload))?;
+        let out: [u8; 16] = self.call(&encode(b"DEVS", device, payload))?;
         match u32::from_le_bytes(out[..4].try_into().unwrap()) {
             1 => Ok(()),
             code => Err(format!("The laptop firmware did not accept the change (code {code}).")),
@@ -171,6 +187,9 @@ pub struct ReadOnly<T: Acpi>(pub T);
 impl<T: Acpi> Acpi for ReadOnly<T> {
     fn read(&self, device: u32, arg: u32) -> Result<[u8; 16]> {
         self.0.read(device, arg)
+    }
+    fn read_long(&self, device: u32) -> Result<[u8; 64]> {
+        self.0.read_long(device)
     }
     fn write(&self, _: u32, _: &[u8]) -> Result<()> {
         Err("Read-only mode is on, so nothing was changed.".into())
@@ -214,6 +233,9 @@ impl<T: Acpi> Acpi for Fitted<T> {
         }
         Ok(raw)
     }
+    fn read_long(&self, device: u32) -> Result<[u8; 64]> {
+        self.inner.read_long(device)
+    }
     fn write(&self, device: u32, payload: &[u8]) -> Result<()> {
         let number = self.number(device);
         if device == id::FN_LOCK && self.laptop.inverted_fn_lock() {
@@ -244,6 +266,7 @@ pub mod fake {
         pub writes: Writes,
         pub values: HashMap<u32, u16>,
         pub curves: HashMap<u32, [u8; 16]>,
+        pub long: HashMap<u32, [u8; 64]>,
         pub refuses: Vec<u32>,
     }
     impl Fake {
@@ -263,6 +286,9 @@ pub mod fake {
             let mut out = [0; 16];
             out[..4].copy_from_slice(&(PRESENT | *value as u32).to_le_bytes());
             Ok(out)
+        }
+        fn read_long(&self, device: u32) -> Result<[u8; 64]> {
+            self.long.get(&device).copied().ok_or("absent".into())
         }
         fn write(&self, device: u32, payload: &[u8]) -> Result<()> {
             if self.refuses.contains(&device) {

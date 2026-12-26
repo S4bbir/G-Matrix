@@ -39,6 +39,12 @@ const PROCESSOR: GUID = GUID::from_u128(0x54533251_82be_4824_96c1_47b60b740d00);
 const BOOST: GUID = GUID::from_u128(0xbe337238_0d82_4146_a960_4f3749d470c7);
 const BUTTONS: GUID = GUID::from_u128(0x4f971e89_eebd_4455_a8de_9e59040e7347);
 const LID: GUID = GUID::from_u128(0x5ca83367_6e45_459f_a27b_476b1d01c936);
+const PCIE: GUID = GUID::from_u128(0x501a4d13_42af_4429_9fd1_a8218c268e20);
+const LINK_STATE: GUID = GUID::from_u128(0xee12f906_d277_404b_b6da_e5fa1a576df5);
+const NO_GROUP: GUID = GUID::from_u128(0xfea3413e_7e05_4911_9a71_700331f1c294);
+const STANDBY_NETWORK: GUID = GUID::from_u128(0xf15576e8_98b7_4186_b944_eafa664402d9);
+const SLEEP: GUID = GUID::from_u128(0x238c9fa8_0aad_41ed_83f4_97be242c8f20);
+const HIBERNATE_AFTER: GUID = GUID::from_u128(0x9d7815a6_7ee4_497e_8888_515a05f02364);
 
 pub const BOOST_NAMES: [&str; 7] = [
     "Disabled",
@@ -101,10 +107,23 @@ fn read_ac(group: &GUID, setting: &GUID) -> Option<u32> {
     })?
 }
 
+fn read_dc(group: &GUID, setting: &GUID) -> Option<u32> {
+    with_scheme(|s| {
+        let mut value = 0;
+        (unsafe { PowerReadDCValueIndex(ptr::null_mut(), s, group, setting, &mut value) } == 0).then_some(value)
+    })?
+}
+
 fn write(group: &GUID, setting: &GUID, value: u32, on_battery_too: bool, what: &str) -> Result<()> {
+    write_both(group, setting, Some(value), on_battery_too.then_some(value), what)
+}
+fn write_both(group: &GUID, setting: &GUID, plugged_in: Option<u32>, on_battery: Option<u32>, what: &str) -> Result<()> {
     let code = with_scheme(|s| unsafe {
-        let mut code = PowerWriteACValueIndex(ptr::null_mut(), s, group, setting, value);
-        if code == 0 && on_battery_too {
+        let mut code = 0;
+        if let Some(value) = plugged_in {
+            code = PowerWriteACValueIndex(ptr::null_mut(), s, group, setting, value);
+        }
+        if let Some(value) = on_battery.filter(|_| code == 0) {
             code = PowerWriteDCValueIndex(ptr::null_mut(), s, group, setting, value);
         }
         if code == 0 { PowerSetActiveScheme(ptr::null_mut(), s) } else { code }
@@ -126,9 +145,47 @@ pub fn set_lid_action(value: u32) -> Result<()> {
     write(&BUTTONS, &LID, value.min(3), false, "the lid setting")
 }
 
+/// PCI Express link saving while plugged in: 0 off, 1 moderate, 2 most.
+pub fn link_saving() -> Option<u32> {
+    read_ac(&PCIE, &LINK_STATE)
+}
+pub fn set_link_saving(value: u32) -> Result<()> {
+    write(&PCIE, &LINK_STATE, value.min(2), false, "PCIe link saving")
+}
+
+fn capabilities() -> SYSTEM_POWER_CAPABILITIES {
+    unsafe {
+        let mut found = std::mem::zeroed();
+        GetPwrCapabilities(&mut found);
+        found
+    }
+}
+/// The network during Modern Standby, plugged in and on battery: 0 off, 1 on, 2 Windows decides.
+/// `None` on laptops with the older kind of sleep.
+pub fn standby_network() -> Option<[u32; 2]> {
+    if !capabilities().AoAc {
+        return None;
+    }
+    Some([read_ac(&NO_GROUP, &STANDBY_NETWORK)?, read_dc(&NO_GROUP, &STANDBY_NETWORK)?])
+}
+pub fn set_standby_network([plugged_in, on_battery]: [u32; 2]) -> Result<()> {
+    write_both(&NO_GROUP, &STANDBY_NETWORK, Some(plugged_in.min(2)), Some(on_battery.min(2)), "the network in standby")
+}
+
+/// Minutes of sleep on battery before the laptop hibernates; 0 is never. `None` if hibernation is off in Windows.
+pub fn hibernate_after() -> Option<u32> {
+    if !capabilities().HiberFilePresent {
+        return None;
+    }
+    read_dc(&SLEEP, &HIBERNATE_AFTER).map(|s| if s >= i32::MAX as u32 { 0 } else { s / 60 })
+}
+pub fn set_hibernate_after(minutes: u32) -> Result<()> {
+    write_both(&SLEEP, &HIBERNATE_AFTER, None, Some(minutes.min(7 * 24 * 60) * 60), "the time to hibernate")
+}
+
 /// Creates Windows' battery report and opens it.
 pub fn battery_report() -> Result<()> {
-    let file = PathBuf::from(std::env::var_os("TEMP").unwrap_or_default()).join("g-matrix-battery-report.html");
+    let file = PathBuf::from(std::env::var_os("TEMP").unwrap_or_default()).join("gmatrix-battery-report.html");
     let done = Command::new("powercfg").arg("/batteryreport").arg("/output").arg(&file).creation_flags(0x0800_0000).status();
     if !done.is_ok_and(|s| s.success()) {
         return Err("Windows could not create the battery report.".into());

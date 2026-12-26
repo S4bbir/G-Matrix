@@ -1,10 +1,10 @@
 //! Shows each new lighting effect for a moment, then puts the saved lighting back.
 //! Refuses to run while another control app is open.
-use g_matrix::{aura::{self, Effect, Lighting}, config::Config, gpu::GpuMode, lamps, painter::{Painter, Scene}, service::{Command, Service}, spectrum::Listener, system};
+use gmatrix::{aura::{self, Effect, Lighting}, config::Config, gpu::GpuMode, lamps, painter::{Painter, Scene}, service::{Command, Service}, spectrum::Listener, system};
 use std::{thread::sleep, time::{Duration, Instant}};
 
 fn main() {
-    let mut processes = g_matrix::sensors::Sensors::default().system;
+    let mut processes = gmatrix::sensors::Sensors::default().system;
     processes.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     if let Some(rival) = system::rival(&processes) {
         println!("{rival} is running. Nothing was changed.");
@@ -46,14 +46,14 @@ fn main() {
         for _ in 0..3 { sleep(Duration::from_secs(1)); service.refresh(true); }
         let s = service.snapshot();
         let good = s.config.lighting.effect == effect && (s.message.number == before || !s.message.error);
-        // The window's preview must have real colors exactly when G-Matrix draws the effect.
-        let good = good && g_matrix::painter::now().is_some() == effect.is_live();
+        // The window's preview must have real colors exactly when GMatrix draws the effect.
+        let good = good && gmatrix::painter::now().is_some() == effect.is_live();
         failed += !good as u32;
         println!("{} service {}, fans {:?}{}", if good { "PASS" } else { "FAIL" }, effect.name(), s.fans, if good { "" } else { &s.message.text });
     }
     drop(service);
     let _ = std::fs::remove_file(own);
-    let saved = std::env::var("APPDATA").map(|a| std::path::Path::new(&a).join(r"G-Matrix\config.json")).map(|p| Config::load(&p).0.lighting).unwrap_or_default();
+    let saved = std::env::var("APPDATA").map(|a| std::path::Path::new(&a).join(r"GMatrix\config.json")).map(|p| Config::load(&p).0.lighting).unwrap_or_default();
     println!("Released: {:?}; saved lighting ({}): {:?}", lamps::release(), saved.effect.name(), aura::apply(&saved));
     println!("{failed} failed");
 }

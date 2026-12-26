@@ -88,7 +88,7 @@ pub fn plan(now: &Situation, target: GpuMode) -> Result<Step> {
         (GpuMode::Standard, GpuMode::Eco) => match now.panel_on_dedicated {
             Some(false) => Ok(Step::SetEco(true)),
             Some(true) => Err("The screen is still running on the dedicated GPU. Restart the laptop, then choose Eco.".into()),
-            None => Err("G-Matrix could not check which GPU runs the screen, so it left the dedicated GPU on.".into()),
+            None => Err("GMatrix could not check which GPU runs the screen, so it left the dedicated GPU on.".into()),
         },
         (GpuMode::Eco, GpuMode::Standard) => Ok(Step::SetEco(false)),
         (GpuMode::Ultimate, GpuMode::Standard) => Ok(Step::SetMux { ultimate: false }),

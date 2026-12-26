@@ -2,7 +2,7 @@ use super::{App, Page, Question, device::Tab, home::within, icons::{self, Icon},
 use eframe::egui::{self, Align2, Color32, ComboBox, DragValue, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
 use g_matrix::{
     art,
-    aura::Effect,
+    aura::{Effect, Lights},
     config::{Config, Game},
     input::{Input, MAX_STEPS, Step, key_name},
     service::Command,
@@ -25,6 +25,42 @@ pub fn device_icon(name: &str) -> Icon {
     } else {
         Icon::Devices
     }
+}
+
+/// A large card with room for a picture. Returns whether it was clicked, and that room.
+/// `opens` names the page behind the card, if it has one.
+fn device_card(ui: &mut Ui, r: Rect, name: &str, state: &str, opens: Option<&str>) -> (bool, Rect) {
+    let foot = 70.0;
+    let sense = if opens.is_some() { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(r, ui.scope_id().with(("device card", name)), sense);
+    let hot = if opens.is_some() { super::motion::heat(ui, &response) } else { 0.0 };
+    let p = ui.painter();
+    plate(p, r, mix(WELL, CARD, 0.4 + hot * 0.6), Stroke::new(1.0, mix(TRACK, RED, hot)));
+    let line = r.bottom() - foot;
+    p.line_segment([pos2(r.left() + 1.0, line), pos2(r.right() - 1.0, line)], Stroke::new(1.0, TRACK));
+    // The red edge grows along the bottom under the pointer.
+    let edge = Rect::from_min_size(pos2(r.left(), r.bottom() - 2.0), vec2(r.width() * hot, 2.0));
+    p.rect_filled(edge, 0.0, RED);
+    let middle = line + foot / 2.0;
+    let mut room = r.width() - 36.0;
+    if let Some(page) = opens {
+        let ink = mix(SOFT, TEXT, hot);
+        let tip = pos2(r.right() - 18.0 + hot * 3.0, middle);
+        p.add(egui::Shape::line(vec![tip + vec2(-5.0, -5.0), tip, tip + vec2(-5.0, 5.0)], Stroke::new(1.6, mix(SOFT, RED, hot))));
+        room -= text(p, pos2(r.right() - 34.0, middle), Align2::RIGHT_CENTER, page, font(12.5), ink).width() + 34.0;
+    }
+    short(p, pos2(r.left() + 18.0, middle - 11.0), Align2::LEFT_CENTER, name, bold(15.0), TEXT, room);
+    short(p, pos2(r.left() + 18.0, middle + 11.0), Align2::LEFT_CENTER, state, font(12.0), MUTED, room);
+    if response.has_focus() {
+        p.rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.5, TEXT), StrokeKind::Outside);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, opens.is_some(), name));
+    let picture = Rect::from_min_max(r.min + vec2(14.0, 12.0), pos2(r.right() - 14.0, line - 8.0));
+    let clicked = response.clicked();
+    if opens.is_some() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    (clicked, picture)
 }
 
 fn visual_icon(v: Visual) -> Icon {
@@ -150,31 +186,75 @@ fn timeline(ui: &Ui, r: Rect, steps: &[Step], at: Option<f32>) {
 
 impl App {
     pub(super) fn devices(&mut self, ui: &mut Ui) {
-        if self.snap.devices.is_empty() {
-            muted(ui, "No ASUS devices were found.");
+        let (has_keyboard, others) = self.parts();
+        section(ui, "This laptop");
+        ui.add_space(6.0);
+        let gap = 16.0;
+        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width().min(1120.0), 306.0), Sense::hover());
+        let half = (area.width() - gap) / 2.0;
+        let left = Rect::from_min_size(area.min, vec2(half, area.height()));
+        let mode = self.snap.mode.and_then(|id| self.snap.config.profile(id)).map(|p| format!("{} mode", p.name));
+        let gpu = self.snap.gpu_mode.map(|gpu| format!("{} graphics", gpu.name()));
+        let state = match [mode, gpu].into_iter().flatten().collect::<Vec<_>>() {
+            known if known.is_empty() => self.snap.cpu.name.clone(),
+            known => known.join("  \u{b7}  "),
+        };
+        let (open, picture) = device_card(ui, left, &super::short_model(&self.snap.model), &state, Some("System Settings"));
+        self.laptop_picture(ui, picture);
+        if open {
+            self.page = Page::System;
         }
-        let devices = self.snap.devices.clone();
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 170.0 * devices.len().div_ceil(6) as f32), Sense::hover());
-        for (i, (product, name)) in devices.iter().enumerate() {
-            let r = Rect::from_min_size(area.min + vec2((i % 6) as f32 * 160.0, (i / 6) as f32 * 170.0), vec2(150.0, 160.0));
-            let icon = device_icon(name);
-            let response = ui.interact(r, ui.scope_id().with(("device", i)), Sense::click());
-            let hot = super::motion::heat(ui, &response);
-            let ink = mix(SOFT, TEXT, hot);
-            icons::draw_scaled(ui.painter(), r.center_top() + vec2(0.0, 62.0), 96.0, 1.0 + hot * 0.06, icon, ink);
-            let name = device_name(name);
-            short(ui.painter(), r.center_top() + vec2(0.0, 134.0), Align2::CENTER_CENTER, &name, font(12.5), ink, 146.0);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-            if icon == Icon::Keyboard {
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    (self.page, self.tab) = (Page::System, Tab::Lighting);
-                }
-            } else {
-                response.on_hover_text(format!("USB device {product:04X}. G-Matrix only lists it."));
+        if has_keyboard {
+            let lit = self.snap.lights != Lights::None;
+            let light = self.snap.config.lighting;
+            let state = match self.snap.lights {
+                Lights::None => "No light that G-Matrix can control".into(),
+                _ if light.brightness == 0 || light.effect == Effect::Dark => "Light is off".into(),
+                Lights::Level => format!("Backlight  \u{b7}  {}% brightness", light.brightness as u32 * 100 / 3),
+                _ => format!("{}  \u{b7}  {}% brightness", light.effect.name(), light.brightness as u32 * 100 / 3),
+            };
+            let right = Rect::from_min_size(pos2(left.right() + gap, area.top()), left.size());
+            let (open, picture) = device_card(ui, right, "Laptop keyboard", &state, lit.then_some("Lighting"));
+            let (zones, level) = self.keyboard_light(ui.ctx());
+            let width = (picture.width() - 24.0).min(picture.height() * 2.7);
+            keyboard(ui.painter(), Rect::from_center_size(picture.center() + vec2(0.0, 6.0), vec2(width, width * 0.33 + 20.0)), &zones, level);
+            if open {
+                (self.page, self.tab) = (Page::System, Tab::Lighting);
             }
         }
+        ui.add_space(20.0);
+        section(ui, "Connected ASUS devices");
+        ui.add_space(6.0);
+        if others.is_empty() {
+            let (r, _) = ui.allocate_exact_size(vec2(area.width(), 84.0), Sense::hover());
+            let p = ui.painter();
+            plate(p, r, CARD, Stroke::new(1.0, TRACK));
+            for (i, icon) in [Icon::Mouse, Icon::Keyboard, Icon::Sound].into_iter().enumerate() {
+                icons::draw(p, r.left_center() + vec2(36.0 + i as f32 * 42.0, 0.0), 26.0, icon, LINE);
+            }
+            text(p, r.left_center() + vec2(166.0, -10.0), Align2::LEFT_CENTER, "Nothing else is connected", bold(13.5), TEXT);
+            text(p, r.left_center() + vec2(166.0, 11.0), Align2::LEFT_CENTER, "ASUS mice, keyboards and headsets show up here when you plug them in.", font(12.0), MUTED);
+            return;
+        }
+        let per_row = ((area.width() + gap) / 280.0).floor().max(1.0) as usize;
+        let wide = (area.width() - gap * (per_row - 1) as f32) / per_row as f32;
+        for row in others.chunks(per_row) {
+            let (line, _) = ui.allocate_exact_size(vec2(area.width(), 84.0), Sense::hover());
+            for (i, (product, name)) in row.iter().enumerate() {
+                let r = Rect::from_min_size(line.min + vec2(i as f32 * (wide + gap), 0.0), vec2(wide, 84.0));
+                let name = device_name(name);
+                let response = ui.interact(r, ui.scope_id().with(("device", product)), Sense::hover());
+                let hot = super::motion::heat(ui, &response);
+                let p = ui.painter();
+                plate(p, r, CARD, Stroke::new(1.0, mix(TRACK, LINE, hot)));
+                icons::draw(p, r.left_center() + vec2(42.0, 0.0), 40.0, device_icon(&name), mix(SOFT, TEXT, hot));
+                short(p, r.left_center() + vec2(78.0, -10.0), Align2::LEFT_CENTER, &name, bold(13.5), TEXT, wide - 96.0);
+                text(p, r.left_center() + vec2(78.0, 11.0), Align2::LEFT_CENTER, "Connected", font(12.0), MUTED);
+                response.on_hover_text(format!("USB device {product:04X}. G-Matrix only lists it."));
+            }
+            ui.add_space(gap - ui.spacing().item_spacing.y);
+        }
     }
-
     pub(super) fn aura(&mut self, ui: &mut Ui) {
         tabs(ui, &[(0, "Sync devices"), (1, "Aura Effects")], &mut self.aura_tab, 147.0);
         if self.aura_tab == 1 {
@@ -183,8 +263,8 @@ impl App {
         ui.label("Click a device to set its lighting effect.");
         muted(ui, "G-Matrix lights this laptop. Mice, headsets and other keyboards are not supported.");
         ui.add_space(10.0);
-        if !self.snap.keyboard {
-            muted(ui, "No ASUS RGB keyboard was found on this laptop.");
+        if self.snap.lights == Lights::None {
+            muted(ui, "No keyboard light was found that G-Matrix can control.");
         } else if tiles(ui, &[Tile { icon: Icon::Keyboard, name: "Keyboard and light bar", about: "Set device lighting", on: true }], false, 4).is_some() {
             self.aura_tab = 1;
         }
@@ -244,7 +324,7 @@ impl App {
             row(ui, "Keyboard lighting", "", 190.0, |ui| {
                 ComboBox::from_id_salt("scenario light").width(170.0).selected_text(edit.effect.map_or("Do not change", Effect::name)).show_ui(ui, |ui| {
                     ui.selectable_value(&mut edit.effect, None, "Do not change");
-                    for e in Effect::ALL {
+                    for e in self.snap.lights.effects() {
                         ui.selectable_value(&mut edit.effect, Some(e), e.name());
                     }
                 });
@@ -654,6 +734,13 @@ impl App {
             _ => {
                 row(ui, "G-Matrix", &format!("Version {}", env!("CARGO_PKG_VERSION")), 10.0, |_| {});
                 row(ui, "Settings file", &Config::path().display().to_string(), 10.0, |_| {});
+                let about = "Saves what this laptop supports to a text file, to help fix a feature that does not work. It has no serial number.";
+                if row(ui, "Compatibility report", about, 140.0, |ui| button(ui, "Save\u{2026}").clicked()) {
+                    let picked = rfd::FileDialog::new().set_file_name("G-Matrix report.txt").add_filter("Text", &["txt"]).save_file();
+                    if let Some(path) = picked {
+                        self.send(Command::SaveReport(path));
+                    }
+                }
                 muted(ui, "An independent app, not made or supported by ASUS.");
             }
         }

@@ -1,10 +1,11 @@
 //! Command line companion to G-Matrix.
-use g_matrix::{acpi::{Acpi, Driver, id}, config::Config, fans::Fan, service::{Command, Service}};
+use g_matrix::{acpi::{Acpi, Fitted, id}, config::Config, fans::Fan, service::{Command, Service}};
 
 const HELP: &str = "gmatrix-cli: control an ASUS gaming laptop from the terminal
 
   status          Show temperatures, fans and current settings (changes nothing)
   json            Show the raw values of known firmware settings (changes nothing)
+  report          Show what this laptop supports, for a bug report (changes nothing)
   mode MODE       Set windows, silent, performance, turbo or a manual mode's name
   charge PERCENT  Stop charging at 40 to 100 percent
   selftest        Write the current overdrive and start-up sound values back unchanged";
@@ -15,6 +16,14 @@ fn main() {
     let result = match args.as_slice() {
         ["status"] => status(),
         ["json"] => json(),
+        ["report"] => {
+            let mut service = Service::new(true, Config::path());
+            service.refresh(true);
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            service.refresh(true);
+            print!("{}", service.report_text());
+            Ok(())
+        }
         ["mode", name] => {
             let config = Config::load(&Config::path()).0;
             match config.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
@@ -45,6 +54,9 @@ fn status() -> g_matrix::Result<()> {
     let mut service = Service::new(true, Config::path());
     std::thread::sleep(std::time::Duration::from_millis(300));
     service.refresh(true);
+    // The keyboard is looked for in the background.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    service.refresh(true);
     let s = service.snapshot();
     println!("Model          {}", s.model);
     if let Some(e) = &s.driver_error {
@@ -69,14 +81,14 @@ fn status() -> g_matrix::Result<()> {
     println!("Overdrive      {:?}", s.overdrive);
     println!("Start-up sound {:?}", s.boot_sound);
     println!("Battery        {:?}% plugged in: {} {:.1} W", s.battery.percent, s.battery.plugged_in, s.battery.watts);
-    println!("RGB keyboard   {}", g_matrix::aura::available());
+    println!("Keyboard light {}", format!("{:?}", s.lights));
     println!("Factory curves {} of 9", s.factory.len());
     println!("Other app      {}", s.rival.unwrap_or("none"));
     Ok(())
 }
 
 fn json() -> g_matrix::Result<()> {
-    let driver = Driver::open()?;
+    let driver = Fitted::open()?;
     let known = [
         ("performance_mode", id::PERFORMANCE_MODE), ("gpu_eco", id::GPU_ECO), ("gpu_mux", id::GPU_MUX),
         ("charge_limit", id::CHARGE_LIMIT), ("panel_overdrive", id::PANEL_OVERDRIVE), ("boot_sound", id::BOOT_SOUND),
@@ -100,7 +112,7 @@ fn change(command: Command) -> g_matrix::Result<()> {
 
 /// Proves that writes reach the firmware without changing any setting.
 fn selftest() -> g_matrix::Result<()> {
-    let driver = Driver::open()?;
+    let driver = Fitted::open()?;
     for (name, device) in [("Panel overdrive", id::PANEL_OVERDRIVE), ("Start-up sound", id::BOOT_SOUND)] {
         let Some(now) = driver.value(device) else {
             println!("{name}: not present");

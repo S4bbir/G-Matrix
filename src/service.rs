@@ -2,11 +2,13 @@
 //! sends it [`Command`]s and draws the [`Snapshot`]s it publishes.
 use crate::{
     Result,
-    acpi::{Acpi, Driver, ReadOnly, id},
+    acpi::{Acpi, Driver, Fitted, ReadOnly, id},
     admin,
     audio::{self, End, Level},
     boost,
-    aura::{self, Effect, Hotkey, Lighting},
+    aura::{self, Effect, Hotkey, Lighting, Lights},
+    events,
+    firmware_light,
     lamps,
     painter::{Painter, Scene},
     config::{Action, Config, Game},
@@ -15,10 +17,11 @@ use crate::{
     gpu::{self, GpuMode, Situation, Step},
     hid,
     input::{self, Macro},
+    laptop::Laptop,
     library, processes,
     sensors::{self, Battery, Cpu, Gpu, Sensors},
     system,
-    tuning::{self, Profile, WINDOWS},
+    tuning::{self, Limits, PowerControls, Profile, WINDOWS},
     visual::{self, Visual},
     windows_power::{self, PowerMode},
 };
@@ -88,6 +91,8 @@ pub enum Command {
     SetAction(Hotkey, Action),
     /// Starts or stops writing readings to a CSV file.
     LogTo(Option<PathBuf>),
+    /// Writes what this laptop supports to a text file.
+    SaveReport(PathBuf),
     SetOverlay(bool),
     StopAsusServices,
     StartAsusServices,
@@ -155,11 +160,14 @@ pub struct Snapshot {
     /// The operating mode G-Matrix set last. The firmware cannot say which mode is on:
     /// reading it only tells that the laptop has modes.
     pub mode: Option<u32>,
-    pub power_limits: bool,
+    pub power: PowerControls,
+    pub limits: Limits,
     pub gpu_boost: bool,
     pub gpu_temp_target: bool,
     pub battery: Battery,
     pub gpu_mode: Option<GpuMode>,
+    /// The graphics modes this laptop has.
+    pub gpu_choices: Vec<GpuMode>,
     pub restart_pending: bool,
     pub panel: Option<Panel>,
     pub screen_brightness: Option<u8>,
@@ -167,7 +175,7 @@ pub struct Snapshot {
     pub boot_sound: Option<bool>,
     pub fn_lock: Option<bool>,
     pub charge_limit_supported: bool,
-    pub keyboard: bool,
+    pub lights: Lights,
     /// ASUS USB and built-in devices by name.
     pub devices: Vec<(u16, String)>,
     pub factory: HashMap<(Mode, Fan), Curve>,
@@ -229,21 +237,28 @@ pub struct Service {
     overlay: Option<Child>,
     /// The overdrive setting to hold after a refresh rate change.
     keep_overdrive: Option<(bool, Instant)>,
+    laptop: Laptop,
+    firmware_light: firmware_light::Found,
+    /// The profile the firmware was given last.
+    applied: Option<Profile>,
+    /// The latest problems, for the compatibility report.
+    problems: VecDeque<String>,
 }
 
 impl Service {
     pub fn new(read_only: bool, config_path: PathBuf) -> Self {
+        let laptop = Laptop::here();
         let (acpi, error): (Option<Box<dyn Acpi>>, _) = match Driver::open() {
-            Ok(driver) if read_only => (Some(Box::new(ReadOnly(driver))), None),
-            Ok(driver) => (Some(Box::new(driver)), None),
+            Ok(driver) if read_only => (Some(Box::new(ReadOnly(Fitted::new(driver, laptop.clone())))), None),
+            Ok(driver) => (Some(Box::new(Fitted::new(driver, laptop.clone()))), None),
             Err(e) => (None, Some(e)),
         };
-        let mut service = Self::with_acpi(acpi, read_only, config_path);
+        let mut service = Self::with_acpi(acpi, laptop, read_only, config_path);
         service.snap.driver_error = error;
         service
     }
 
-    fn with_acpi(acpi: Option<Box<dyn Acpi>>, read_only: bool, config_path: PathBuf) -> Self {
+    fn with_acpi(acpi: Option<Box<dyn Acpi>>, laptop: Laptop, read_only: bool, config_path: PathBuf) -> Self {
         let (config, warning) = Config::load(&config_path);
         let mut snap = Snapshot { read_only, config, model: system::model(), bios: system::bios(), ..Default::default() };
         // The laptop forgets its mode when it restarts.
@@ -251,6 +266,7 @@ impl Service {
         if let Some(text) = warning {
             snap.message = Message { number: 1, text, error: true };
         }
+        let mut firmware_light = Default::default();
         if let Some(acpi) = &acpi {
             for mode in Mode::ALL {
                 for fan in Fan::ALL {
@@ -259,12 +275,24 @@ impl Service {
                     }
                 }
             }
+            // Gaming models take curves even where the firmware does not tell all of its own.
+            for fan in Fan::ALL.into_iter().filter(|_| !laptop.office()) {
+                let known = Mode::ALL.into_iter().find_map(|m| snap.factory.get(&(m, fan)).copied());
+                let turns = fan != Fan::Mid && fans::speed(acpi.as_ref(), fan).is_some();
+                if let Some(curve) = known.or(turns.then_some(fans::TYPICAL)) {
+                    Mode::ALL.into_iter().for_each(|m| _ = snap.factory.entry((m, fan)).or_insert(curve));
+                }
+            }
             snap.mode_supported = acpi.value(id::PERFORMANCE_MODE).is_some();
-            snap.power_limits = acpi.value(id::CPU_SUSTAINED).is_some() && acpi.value(id::CPU_SLOW).is_some();
+            snap.power = PowerControls::find(acpi.as_ref(), &laptop);
+            snap.gpu_choices = gpu::choices(acpi.as_ref(), &laptop);
             snap.gpu_boost = acpi.value(id::GPU_BOOST).is_some();
             snap.gpu_temp_target = acpi.value(id::GPU_TEMP_TARGET).is_some();
-            snap.charge_limit_supported = acpi.read(id::CHARGE_LIMIT, 0).is_ok();
+            // Many models take a limit without listing it, so only a refusal can tell.
+            snap.charge_limit_supported = true;
+            firmware_light = firmware_light::find(acpi.as_ref());
         }
+        snap.limits = laptop.limits();
         Self {
             acpi,
             sensors: Sensors::default(),
@@ -280,6 +308,10 @@ impl Service {
             offsets: (0, 0),
             overlay: None,
             keep_overdrive: None,
+            laptop,
+            firmware_light,
+            applied: None,
+            problems: VecDeque::new(),
         }
     }
 
@@ -294,7 +326,14 @@ impl Service {
         if self.snap.read_only { Err("Read-only mode is on, so nothing was changed.".into()) } else { Ok(()) }
     }
     fn say(&mut self, text: impl Into<String>, error: bool) {
-        self.snap.message = Message { number: self.snap.message.number + 1, text: text.into(), error };
+        let text = text.into();
+        if error {
+            self.problems.push_back(text.clone());
+            if self.problems.len() > 30 {
+                self.problems.pop_front();
+            }
+        }
+        self.snap.message = Message { number: self.snap.message.number + 1, text, error };
     }
     fn report(&mut self, result: Result<()>) {
         if let Err(e) = result {
@@ -312,19 +351,24 @@ impl Service {
     pub fn refresh(&mut self, visible: bool) {
         self.snap.cpu = self.sensors.cpu();
         self.snap.battery = sensors::battery();
+        let mut gpu_temp = None;
         if let Some(acpi) = self.acpi.as_deref() {
-            self.snap.cpu_temp = acpi.value(id::CPU_TEMP);
+            self.snap.cpu_temp = acpi.value(id::CPU_TEMP).filter(|t| (1..=120).contains(t));
             self.snap.fans = Fan::ALL.map(|f| fans::speed(acpi, f));
-            self.snap.gpu_mode = gpu::current(acpi);
+            self.snap.gpu_mode = gpu::current(acpi).filter(|_| !self.snap.gpu_choices.is_empty());
+            gpu_temp = acpi.value(id::GPU_TEMP).filter(|t| (1..=120).contains(t));
             self.snap.overdrive = acpi.value(id::PANEL_OVERDRIVE).map(|v| v == 1);
             self.snap.boot_sound = acpi.value(id::BOOT_SOUND).map(|v| v == 1);
             // Only bit 0 is the state; bit 1 says the laptop has the feature.
             self.snap.fn_lock = acpi.value(id::FN_LOCK).map(|v| v & 1 == 1);
+            if self.snap.fn_lock.is_none() && self.laptop.office() {
+                self.snap.fn_lock = Some(self.snap.config.fn_lock.unwrap_or(false));
+            }
         }
-        // Reading the NVIDIA GPU would keep it awake for nothing while nobody is looking.
+        // Reading the GPU would keep it awake for nothing while nobody is looking.
         let watched = visible || self.snap.logging.is_some();
         self.snap.gpu = if watched && self.snap.gpu_mode != Some(GpuMode::Eco) {
-            self.sensors.gpu()
+            self.sensors.gpu(gpu_temp)
         } else {
             self.sensors.release_gpu();
             None
@@ -413,16 +457,28 @@ impl Service {
             return;
         }
         let (found, looking) = (self.devices.clone(), self.looking.clone());
+        let ask = !self.snap.read_only && !cfg!(test);
         thread::spawn(move || {
             let devices = hid::asus_devices();
+            if ask && aura::is_lit(&devices) {
+                aura::ask_for_zones();
+            }
             *found.lock().unwrap_or_else(|e| e.into_inner()) = devices;
             looking.store(false, Ordering::Relaxed);
         });
     }
 
+    fn set_up_light(laptop: &Laptop, found: firmware_light::Found, devices: &[hid::Info]) -> Lights {
+        let setup = aura::Setup::find(laptop, found, devices);
+        if !cfg!(test) {
+            aura::use_setup(setup);
+        }
+        setup.lights
+    }
+
     fn read_devices(&mut self) {
         let devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
-        self.snap.keyboard = aura::is_lit(&devices);
+        self.snap.lights = Self::set_up_light(&self.laptop, self.firmware_light, &devices);
         let mut named: Vec<(u16, String)> = vec![];
         for d in devices.iter() {
             match named.iter_mut().find(|(p, _)| *p == d.product) {
@@ -456,7 +512,10 @@ impl Service {
             problems.extend(self.acpi().and_then(|a| a.set(id::CHARGE_LIMIT, limit as u32)).err());
         }
         // The keyboard is looked for in the background, so ask directly here.
-        if aura::available() {
+        let devices = hid::asus_devices();
+        aura::ask_for_zones();
+        self.snap.lights = Self::set_up_light(&self.laptop, self.firmware_light, &devices);
+        if self.snap.lights != Lights::None {
             problems.extend(aura::apply(&config.lighting).err());
         }
         problems.extend(visual::apply(config.visual).err());
@@ -468,14 +527,15 @@ impl Service {
     /// Applies an operating mode. Only a click may ask for administrator approval.
     fn apply_mode(&mut self, mode: u32, asked: bool) -> Result<()> {
         let profile = self.snap.config.profile(mode).cloned().ok_or("That operating mode no longer exists.")?;
-        tuning::apply(self.acpi()?, &profile)?;
+        let refused = tuning::apply(self.acpi()?, &self.laptop, self.applied.as_ref(), &profile)?;
+        self.applied = Some(profile.clone());
         self.snap.mode = Some(mode);
         self.snap.config.active = Some(mode);
         self.snap.config.active_boot = Some(system::boot_time());
         let tuning = profile.tuning;
         // Tests use a stand-in for the laptop and must not change Windows either.
         if cfg!(test) {
-            return Ok(());
+            return refused.map_or(Ok(()), Err);
         }
         if let Some(boost) = tuning.cpu_boost {
             windows_power::set_cpu_boost(boost)?;
@@ -492,7 +552,11 @@ impl Service {
             admin::request(&["clocks".into(), offsets.0.to_string(), offsets.1.to_string()])?;
             self.offsets = offsets;
         }
-        Ok(())
+        match refused {
+            // The mode itself is on, so it is remembered all the same.
+            Some(text) => self.save().and(Err(text)),
+            None => Ok(()),
+        }
     }
 
     fn follow_power(&mut self) {
@@ -562,10 +626,14 @@ impl Service {
     }
 
     fn switch_gpu(&mut self, target: GpuMode) -> Result<String> {
+        self.writable()?;
+        if !self.snap.gpu_choices.contains(&target) {
+            return Err(format!("This laptop does not have the {} graphics mode.", target.name()));
+        }
         let now = Situation {
             mode: gpu::current(self.acpi()?).ok_or("This laptop does not support switching graphics modes.")?,
             restart_pending: self.snap.restart_pending,
-            panel_on_nvidia: display::panel_on_nvidia(),
+            panel_on_dedicated: display::panel_on_dedicated(),
         };
         let step = gpu::plan(&now, target)?;
         self.writable()?;
@@ -593,7 +661,7 @@ impl Service {
 
     /// Darkens an unused keyboard and keeps live effects current.
     fn follow_light(&mut self) {
-        if !self.snap.keyboard || self.snap.read_only || self.snap.rival.is_some() {
+        if self.snap.lights == Lights::None || self.snap.read_only || self.snap.rival.is_some() {
             return;
         }
         let c = &self.snap.config;
@@ -605,7 +673,8 @@ impl Service {
                 self.dark = unused;
             }
         }
-        if !self.snap.config.lighting.effect.is_live() {
+        let effect = self.snap.config.lighting.effect;
+        if !effect.is_live() || !self.snap.lights.effects().contains(&effect) {
             self.painter = None;
             return;
         }
@@ -768,7 +837,7 @@ impl Service {
             }
             Command::SaveProfile(mut profile) => {
                 self.writable()?;
-                profile.tuning = profile.tuning.made_safe();
+                profile.tuning = profile.tuning.made_safe(&self.snap.limits);
                 for fan in Fan::ALL {
                     let floor = self.snap.factory.get(&(Mode::Silent, fan)).copied();
                     let curve = &mut profile.tuning.curves[fan as usize];
@@ -825,7 +894,7 @@ impl Service {
             Command::SetGpuOptimized(on) => {
                 self.writable()?;
                 if on && self.snap.gpu_mode == Some(GpuMode::Ultimate) {
-                    return Err("Switch to Standard and restart first. The screen is running on the NVIDIA GPU.".into());
+                    return Err("Switch to Standard and restart first. The screen is running on the dedicated GPU.".into());
                 }
                 self.snap.config.gpu_optimized = on;
                 self.save()?;
@@ -873,9 +942,17 @@ impl Service {
                 done(format!("The start-up sound is {}.", on_off(on)))
             }
             Command::SetFnLock(on) => {
-                self.acpi()?.set(id::FN_LOCK, on as u32)?;
+                self.writable()?;
+                let firmware = self.acpi()?.set(id::FN_LOCK, on as u32);
+                if self.laptop.office() {
+                    aura::set_fn_lock(on).or(firmware)?;
+                } else {
+                    firmware?;
+                }
                 self.snap.fn_lock = Some(on);
-                Ok(None)
+                self.snap.config.fn_lock = Some(on);
+                self.save()?;
+                done(if on { "F1-F12 work without holding Fn.".into() } else { "Hold Fn to use F1-F12.".into() })
             }
             Command::SetWindowsKeyLock(on) => {
                 self.writable()?;
@@ -890,12 +967,17 @@ impl Service {
                 Ok(None)
             }
             Command::SetChargeLimit(limit) => {
-                let limit = limit.clamp(40, 100);
+                let wanted = limit;
+                let limit = self.laptop.charge_limit(wanted);
                 self.acpi()?.set(id::CHARGE_LIMIT, limit as u32)?;
                 self.snap.config.charge_limit = Some(limit);
                 self.snap.config.charge_full_once = false;
                 self.save()?;
-                done(format!("The battery will stop charging at {limit}%."))
+                done(if limit == wanted {
+                    format!("The battery will stop charging at {limit}%.")
+                } else {
+                    format!("The battery will stop charging at {limit}%, the nearest limit this model takes.")
+                })
             }
             Command::SetChargeFullOnce(on) => {
                 let limit = if on { 100 } else { self.snap.config.charge_limit.unwrap_or(100) };
@@ -1061,6 +1143,10 @@ impl Service {
                 self.snap.logging = path;
                 Ok(None)
             }
+            Command::SaveReport(path) => {
+                std::fs::write(&path, self.report_text()).map_err(|e| format!("The file could not be created: {e}"))?;
+                done(format!("The report was saved as {}.", path.display()))
+            }
             Command::SetOverlay(on) => {
                 self.close_overlay();
                 if on {
@@ -1125,6 +1211,60 @@ impl Service {
         }
     }
 
+    /// What this laptop supports and how G-Matrix treats it. No serial number, user name or files.
+    pub fn report_text(&self) -> String {
+        let (s, l) = (&self.snap, &self.laptop);
+        let mut out = format!("G-Matrix {} compatibility report\r\n\r\n", env!("CARGO_PKG_VERSION"));
+        let mut line = |name: &str, value: String| out += &format!("{name}: {value}\r\n");
+        line("Model", s.model.clone());
+        line("Family", l.family().into());
+        line("BIOS", s.bios.clone());
+        line("Processor", s.cpu.name.clone());
+        line("Graphics", system::graphics_adapters().join(", "));
+        line("ASUS driver", s.driver_error.clone().unwrap_or("found".into()));
+        line("Other control app", s.rival.unwrap_or("none").into());
+        line("ASUS services running", s.services.iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect::<Vec<_>>().join(", "));
+        line("Windows key events", events::check().err().unwrap_or("found".into()));
+        line("Operating modes", s.mode_supported.to_string());
+        line("Graphics modes", format!("{:?}, now {:?}", s.gpu_choices, s.gpu_mode));
+        line("Fans", format!("{:?}", s.fans));
+        line("Factory curves", s.factory.len().to_string());
+        line("Power limits", format!("{:?} {:?}", s.power, s.limits));
+        line("GPU boost, GPU target", format!("{}, {}", s.gpu_boost, s.gpu_temp_target));
+        line("Keyboard light", format!("{:?}, firmware {:?}", s.lights, self.firmware_light));
+        line("Screen", s.panel.as_ref().map_or("off".into(), |p| format!("{} x {}, {:?} Hz, on {}", p.width, p.height, p.rates, p.adapter)));
+        out += "\r\nFirmware controls\r\n";
+        match Driver::open() {
+            Ok(driver) => {
+                for (name, device) in id::ALL {
+                    // Fan curves have one answer per mode, and use all of its bytes.
+                    let curve = [id::CPU_CURVE, id::GPU_CURVE, id::MID_CURVE].contains(&device);
+                    let answers: Vec<String> = (0..if curve { 3 } else { 1 })
+                        .map(|arg| driver.read(device, arg).map_or("-".into(), |raw| {
+                            raw[..if curve { 16 } else { 4 }].iter().map(|b| format!("{b:02X}")).collect::<String>()
+                        }))
+                        .collect();
+                    out += &format!("{device:08X} {name}: {}\r\n", answers.join(" "));
+                }
+            }
+            Err(e) => out += &format!("{e}\r\n"),
+        }
+        out += "\r\nASUS USB and built-in devices\r\n";
+        for d in hid::asus_devices() {
+            out += &format!(
+                "{:04X} {} usage {:04X}/{:02X} in {} out {} feature {} reports {:02X?}\r\n",
+                d.product, d.name, d.usage_page, d.usage, d.input_len, d.output_len, d.feature_len, d.reports
+            );
+        }
+        if !s.read_only {
+            let answer = aura::describe().map_or_else(|e| e, |a| a.iter().take(24).map(|b| format!("{b:02X} ")).collect());
+            out += &format!("Keyboard answer: {answer}\r\n");
+        }
+        out += "\r\nLatest problems\r\n";
+        out += &if self.problems.is_empty() { "none".into() } else { self.problems.iter().cloned().collect::<Vec<_>>().join("\r\n") };
+        out + "\r\n"
+    }
+
     fn close_overlay(&mut self) {
         if let Some(mut child) = self.overlay.take() {
             let _ = child.kill();
@@ -1142,19 +1282,40 @@ impl Service {
                 self.snap.config.lighting.brightness = level;
                 self.save().map(|_| None)
             }
+            Hotkey::NextBrightness => {
+                let level = (self.snap.config.lighting.brightness + 1) % 4;
+                aura::set_brightness(level)?;
+                self.snap.config.lighting.brightness = level;
+                self.save().map(|_| None)
+            }
             // ASUS's own service handles these when it runs.
-            Hotkey::Touchpad | Hotkey::Sleep | Hotkey::ScreenDimmer | Hotkey::ScreenBrighter
+            Hotkey::Touchpad | Hotkey::Sleep | Hotkey::ScreenDimmer | Hotkey::ScreenBrighter | Hotkey::ScreenOff | Hotkey::FnLock | Hotkey::WindowsKey
                 if self.snap.services.contains(&("ASUSOptimization", true)) =>
             {
                 Ok(None)
             }
             Hotkey::Touchpad => self.run(Command::ToggleTouchpad),
+            Hotkey::ScreenOff => {
+                input::screen_off();
+                Ok(None)
+            }
+            Hotkey::FnLock => self.run(Command::SetFnLock(!self.snap.fn_lock.unwrap_or(false))),
+            Hotkey::WindowsKey => self.run(Command::SetWindowsKeyLock(!self.snap.config.lock_windows_key)),
+            Hotkey::Sleep if self.laptop.own_sleep_key() => Ok(None),
+            Hotkey::ScreenDimmer | Hotkey::ScreenBrighter if self.laptop.own_brightness_keys() => Ok(None),
             Hotkey::Sleep => {
                 input::press(&[0x5F]);
                 Ok(None)
             }
             Hotkey::ScreenDimmer | Hotkey::ScreenBrighter => {
                 let now = visual::brightness().unwrap_or(50);
+                if self.laptop.tuf() {
+                    // Windows may already be changing it on these models.
+                    thread::sleep(Duration::from_millis(100));
+                    if visual::brightness().is_some_and(|b| b != now) {
+                        return Ok(None);
+                    }
+                }
                 let next = if key == Hotkey::ScreenBrighter { now.saturating_add(10).min(100) } else { now.saturating_sub(10) };
                 self.run(Command::SetScreenBrightness(next))
             }
@@ -1175,8 +1336,9 @@ impl Service {
             }
             Action::NextEffect => {
                 let mut light = self.snap.config.lighting;
-                let at = Effect::ALL.iter().position(|e| *e == light.effect).unwrap_or(0);
-                light.effect = Effect::ALL[(at + 1) % Effect::ALL.len()];
+                let effects = self.snap.lights.effects();
+                let at = effects.iter().position(|e| *e == light.effect).unwrap_or(0);
+                light.effect = *effects.get((at + 1) % effects.len().max(1)).ok_or("This keyboard has no lighting effects.")?;
                 return self.run(Command::SetLighting(light));
             }
             Action::NextVisual => {
@@ -1283,6 +1445,7 @@ fn work(mut service: Service, inbox: Receiver<Command>, link: Handle, notify: No
         } else if !wanted {
             if let Some(running) = keys.take() {
                 running.store(false, Ordering::Relaxed);
+                events::stop();
             }
         }
         service.snap.recording = input::recorded();
@@ -1329,21 +1492,41 @@ fn work(mut service: Service, inbox: Receiver<Command>, link: Handle, notify: No
     }
 }
 
+/// The same key press can arrive over USB and as a Windows event. Only the first counts.
+#[derive(Default)]
+struct Echo(Option<(Hotkey, bool, Instant)>);
+impl Echo {
+    fn is_new(&mut self, key: Hotkey, usb: bool, now: Instant) -> bool {
+        let echo = self.0.is_some_and(|(k, from, at)| k == key && from != usb && now.duration_since(at) < Duration::from_millis(400));
+        if !echo {
+            self.0 = Some((key, usb, now));
+        }
+        !echo
+    }
+}
+
 fn listen_for_keys(link: Handle, running: Arc<AtomicBool>, notify: Notify) {
+    let echo = Arc::new(Mutex::new(Echo::default()));
+    let on_key = Arc::new(move |key: Hotkey, usb: bool| {
+        if !echo.lock().unwrap_or_else(|e| e.into_inner()).is_new(key, usb, Instant::now()) {
+            return;
+        }
+        let action = link.shared.lock().unwrap_or_else(|e| e.into_inner()).config.action(key);
+        if action == Action::OpenApp {
+            link.request_open();
+            notify();
+        } else {
+            link.send(Command::Key(key));
+        }
+    });
+    if let Ok(driver) = Driver::open() {
+        driver.greet();
+    }
+    let from_windows = on_key.clone();
+    events::listen(move |key| from_windows(key, false));
     thread::spawn(move || {
         while running.load(Ordering::Relaxed) {
-            let _ = aura::listen(
-                |key| {
-                    let action = link.shared.lock().unwrap_or_else(|e| e.into_inner()).config.action(key);
-                    if action == Action::OpenApp {
-                        link.request_open();
-                        notify();
-                    } else {
-                        link.send(Command::Key(key));
-                    }
-                },
-                || running.load(Ordering::Relaxed),
-            );
+            let _ = aura::listen(|key| on_key(key, true), || running.load(Ordering::Relaxed));
             // The keyboard disappears briefly after sleep; try again shortly.
             thread::sleep(Duration::from_secs(2));
         }
@@ -1353,29 +1536,18 @@ fn listen_for_keys(link: Handle, running: Arc<AtomicBool>, notify: Notify) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acpi::fake::{Fake, Writes};
 
-    type Writes = Arc<Mutex<Vec<(u32, Vec<u8>)>>>;
-    struct Fake(Writes, HashMap<u32, u16>);
-    impl Acpi for Fake {
-        fn read(&self, device: u32, _: u32) -> Result<[u8; 16]> {
-            let value = self.1.get(&device).ok_or("absent")?;
-            let mut out = [0; 16];
-            out[..4].copy_from_slice(&(0x0001_0000 | *value as u32).to_le_bytes());
-            Ok(out)
-        }
-        fn write(&self, device: u32, payload: &[u8]) -> Result<()> {
-            self.0.lock().unwrap().push((device, payload.to_vec()));
-            Ok(())
-        }
+    fn strix() -> Laptop {
+        Laptop::new("ROG Strix G16 G614PH", "AMD Ryzen 9 8940HX")
     }
-
     fn service(name: &str) -> (Service, Writes) {
-        let writes = Writes::default();
         let path = std::env::temp_dir().join(format!("gmatrix-svc-{}-{name}", std::process::id())).join("config.json");
         let _ = std::fs::remove_file(&path);
         let ids = [id::PERFORMANCE_MODE, id::CPU_SUSTAINED, id::CPU_SLOW, id::CPU_FAST, id::GPU_BOOST];
-        let fake = Fake(writes.clone(), ids.into_iter().map(|i| (i, 0)).collect());
-        let service = Service::with_acpi(Some(Box::new(fake)), false, path);
+        let fake = Fake::with(&ids.map(|i| (i, 0)));
+        let writes = fake.writes.clone();
+        let service = Service::with_acpi(Some(Box::new(fake)), strix(), false, path);
         (service, writes)
     }
     fn game(mode: u32) -> Game {
@@ -1438,7 +1610,7 @@ mod tests {
         s.handle(Command::SetMode(tuning::TURBO));
         s.refresh(false);
         assert_eq!(s.snap.active(), Some(tuning::TURBO));
-        let again = |path: &PathBuf| Service::with_acpi(None, true, path.clone()).snap.active();
+        let again = |path: &PathBuf| Service::with_acpi(None, strix(), true, path.clone()).snap.active();
         assert_eq!(again(&s.config_path), Some(tuning::TURBO));
         s.snap.config.active_boot = Some(1);
         s.save().unwrap();
@@ -1471,8 +1643,8 @@ mod tests {
     fn read_only_blocks_every_change() {
         let (mut s, writes) = service("readonly");
         s.snap.read_only = true;
-        let ids = HashMap::from([(id::PERFORMANCE_MODE, 0), (id::GPU_ECO, 0), (id::GPU_MUX, 0)]);
-        s.acpi = Some(Box::new(ReadOnly(Fake(writes.clone(), ids))));
+        let fake = Fake { writes: writes.clone(), ..Fake::with(&[(id::PERFORMANCE_MODE, 0), (id::GPU_ECO, 0), (id::GPU_MUX, 0)]) };
+        s.acpi = Some(Box::new(ReadOnly(fake)));
         s.snap.services = vec![("ASUSOptimization", true)];
         for command in [
             Command::SetMode(tuning::TURBO),
@@ -1505,5 +1677,69 @@ mod tests {
             assert!(std::mem::take(&mut s.snap.message.error), "{command:?} must be refused");
         }
         assert!(writes.lock().unwrap().is_empty());
+    }
+
+    fn on(model: &str, name: &str, fake: Fake) -> (Service, Writes) {
+        let path = std::env::temp_dir().join(format!("gmatrix-svc-{}-{name}", std::process::id())).join("config.json");
+        let _ = std::fs::remove_file(&path);
+        let (writes, laptop) = (fake.writes.clone(), Laptop::new(model, "AMD Ryzen 7"));
+        (Service::with_acpi(Some(Box::new(Fitted::new(fake, laptop.clone()))), laptop, false, path), writes)
+    }
+
+    #[test]
+    fn a_tuf_laptop_gets_what_it_has() {
+        let has = [(id::PERFORMANCE_MODE, 0), (id::GPU_ECO, 0), (id::CPU_FAN, 25), (id::GPU_FAN, 0xFF), (id::LIGHT_COLOR, 0), (id::LIGHT_LEVEL, 0), (id::FN_LOCK, 0)];
+        let (mut s, writes) = on("ASUS TUF Gaming A15 FA507NV", "tuf", Fake::with(&has));
+        s.refresh(false);
+        assert_eq!(s.snap.gpu_choices, [GpuMode::Eco, GpuMode::Standard]);
+        assert_eq!((s.snap.fans[0], s.snap.fans[1], s.snap.fn_lock), (Some(2500), None, Some(true)));
+        assert_eq!(s.snap.factory.len(), 3, "a typical curve stands in for the processor's fan");
+        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]), Lights::Firmware);
+        s.handle(Command::SetGpu(GpuMode::Ultimate));
+        assert!(s.snap.message.error && writes.lock().unwrap().is_empty());
+        s.handle(Command::SetMode(tuning::TURBO));
+        s.handle(Command::SetChargeLimit(70));
+        s.handle(Command::SetChargeLimit(95));
+        s.handle(Command::SetFnLock(true));
+        let sent: Vec<(u32, u8)> = writes.lock().unwrap().iter().map(|w| (w.0, w.1[0])).collect();
+        assert_eq!(sent, [(id::PERFORMANCE_MODE, 1), (id::CHARGE_LIMIT, 70), (id::CHARGE_LIMIT, 100), (id::FN_LOCK, 0)]);
+        assert_eq!(s.snap.config.charge_limit, Some(100));
+    }
+
+    #[test]
+    fn a_zenbook_gets_what_it_has() {
+        let (mut s, writes) = on("ASUS Zenbook 14 UX3405MA", "zenbook", Fake::with(&[(id::OFFICE_MODE, 0), (id::CPU_FAN, 0), (id::LIGHT_LEVEL, 0)]));
+        s.refresh(false);
+        assert!(s.snap.mode_supported && s.snap.gpu_choices.is_empty() && s.snap.gpu_mode.is_none());
+        assert!(s.snap.factory.is_empty() && !s.snap.power.cpu && s.snap.fn_lock == Some(false));
+        assert_eq!(Service::set_up_light(&s.laptop, s.firmware_light, &[]), Lights::Level);
+        for mode in [tuning::SILENT, tuning::PERFORMANCE, tuning::TURBO] {
+            s.handle(Command::SetMode(mode));
+        }
+        let sent: Vec<(u32, u8)> = writes.lock().unwrap().iter().map(|w| (w.0, w.1[0])).collect();
+        assert_eq!(sent, [(id::OFFICE_MODE, 1), (id::OFFICE_MODE, 0), (id::OFFICE_MODE, 2)]);
+    }
+
+    #[test]
+    fn a_laptop_without_the_driver_still_opens() {
+        let path = std::env::temp_dir().join(format!("gmatrix-svc-{}-bare", std::process::id())).join("config.json");
+        let mut s = Service::with_acpi(None, Laptop::new("ASUS TUF Gaming A15 FA507NV", ""), false, path);
+        s.refresh(false);
+        s.handle(Command::SetMode(tuning::TURBO));
+        assert!(s.snap.message.error);
+        s.snap.read_only = true;
+        let report = s.report_text();
+        assert!(report.contains("TUF Gaming") && report.contains("Latest problems"));
+    }
+
+    #[test]
+    fn a_key_that_arrives_twice_counts_once() {
+        let (mut echo, start) = (Echo::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(echo.is_new(Hotkey::NextMode, true, at(0)));
+        assert!(!echo.is_new(Hotkey::NextMode, false, at(50)));
+        assert!(echo.is_new(Hotkey::NextMode, true, at(200)), "a second press");
+        assert!(echo.is_new(Hotkey::FnV, false, at(250)));
+        assert!(echo.is_new(Hotkey::NextMode, false, at(900)));
     }
 }

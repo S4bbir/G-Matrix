@@ -8,8 +8,8 @@ use windows_sys::Win32::{
     Devices::{
         DeviceAndDriverInstallation::{CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW},
         HumanInterfaceDevice::{
-            HIDP_CAPS, HidD_FreePreparsedData, HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature,
-            HidD_SetOutputReport, HidP_GetCaps, PHIDP_PREPARSED_DATA,
+            HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_VALUE_CAPS, HidD_FreePreparsedData, HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature,
+            HidD_SetOutputReport, HidP_Feature, HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, PHIDP_PREPARSED_DATA,
         },
     },
     Foundation::{CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
@@ -27,6 +27,8 @@ pub struct Info {
     pub input_len: usize,
     pub output_len: usize,
     pub feature_len: usize,
+    /// Numbers of the feature reports it has.
+    pub reports: Vec<u8>,
 }
 
 struct Owned(HANDLE);
@@ -63,8 +65,24 @@ fn describe(path: &str) -> Option<Info> {
         let end = name.iter().position(|c| *c == 0).unwrap_or(126);
         let mut caps: HIDP_CAPS = mem::zeroed();
         HidP_GetCaps(data, &mut caps);
+        let mut reports = vec![];
+        if caps.NumberFeatureValueCaps > 0 {
+            let mut count = caps.NumberFeatureValueCaps;
+            let mut values: Vec<HIDP_VALUE_CAPS> = vec![mem::zeroed(); count as usize];
+            HidP_GetValueCaps(HidP_Feature, values.as_mut_ptr(), &mut count, data);
+            reports.extend(values.iter().take(count as usize).map(|v| v.ReportID));
+        }
+        if caps.NumberFeatureButtonCaps > 0 {
+            let mut count = caps.NumberFeatureButtonCaps;
+            let mut buttons: Vec<HIDP_BUTTON_CAPS> = vec![mem::zeroed(); count as usize];
+            HidP_GetButtonCaps(HidP_Feature, buttons.as_mut_ptr(), &mut count, data);
+            reports.extend(buttons.iter().take(count as usize).map(|b| b.ReportID));
+        }
+        reports.sort_unstable();
+        reports.dedup();
         HidD_FreePreparsedData(data);
         Some(Info {
+            reports,
             path: path.into(),
             name: String::from_utf16_lossy(&name[..end]),
             product: hex_after(path, "pid_")?,

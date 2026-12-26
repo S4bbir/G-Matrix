@@ -228,7 +228,8 @@ impl App {
 
     fn processor(&self, ui: &mut Ui, edit: &mut Profile) {
         section(ui, "CPU");
-        if !self.snap.power_limits {
+        let (limit, power) = (self.snap.limits, self.snap.power);
+        if !power.cpu {
             return muted(ui, "This laptop does not allow processor power limits.");
         }
         let t = &mut edit.tuning;
@@ -236,14 +237,20 @@ impl App {
         if check(ui, "Set my own processor power limits", own, RED) {
             own = !own;
             t.cpu = own.then_some([65, 90, 100]);
+            *t = t.made_safe(&limit);
         }
-        let mut limits = t.cpu.unwrap_or([65, 90, 100]).map(i32::from);
+        let usual = [65.min(limit.sustained), 90.min(limit.boosted), 100.min(limit.boosted)];
+        let mut limits = t.cpu.unwrap_or(usual).map(i32::from);
         ui.add_enabled_ui(own, |ui| {
-            let range = |r: &std::ops::RangeInclusive<u8>| *r.start() as i32..=*r.end() as i32;
+            let range = |r: std::ops::RangeInclusive<u8>| *r.start() as i32..=*r.end() as i32;
             let watts = |v| format!("{v} W");
-            slider(ui, "SPL (sustained power)", &mut limits[0], range(&tuning::SUSTAINED), 1, watts);
-            slider(ui, "SPPT (up to 2 minutes)", &mut limits[1], range(&tuning::BOOSTED), 1, watts);
-            slider(ui, "FPPT (up to 10 seconds)", &mut limits[2], range(&tuning::BOOSTED), 1, watts);
+            // Laptops with only AMD parts limit the processor, and the processor and GPU together.
+            let names = if power.shared { ["CPU power", "CPU and GPU together"] } else { ["SPL (sustained power)", "SPPT (up to 2 minutes)"] };
+            slider(ui, names[0], &mut limits[0], range(limit.sustained()), 1, watts);
+            slider(ui, names[1], &mut limits[1], range(limit.boosted()), 1, watts);
+            if power.fast {
+                slider(ui, "FPPT (up to 10 seconds)", &mut limits[2], range(limit.boosted()), 1, watts);
+            }
         });
         if own {
             // A longer limit may never exceed a shorter one.
@@ -255,7 +262,7 @@ impl App {
                 limits[0] = limits[0].min(limits[1]);
             }
             t.cpu = Some(limits.map(|v| v as u8));
-            *t = t.made_safe();
+            *t = t.made_safe(&limit);
         }
         muted(ui, "Off means ASUS's own limits. The laptop does not report them, so these ranges are cautious.");
     }
@@ -277,10 +284,13 @@ impl App {
             }
         };
         if self.snap.gpu_boost {
-            own(ui, "Dynamic Boost", &mut t.gpu_boost, &tuning::GPU_BOOST, "W");
+            own(ui, "Dynamic Boost", &mut t.gpu_boost, &self.snap.limits.gpu_boost(), "W");
         }
         if self.snap.gpu_temp_target {
             own(ui, "thermal target", &mut t.gpu_temp, &tuning::GPU_TEMP, "\u{b0}C");
+        }
+        if self.snap.gpu.as_ref().is_some_and(|g| !g.nvidia) {
+            return muted(ui, "Clock offsets need an NVIDIA GPU.");
         }
         let plus = |v: i32| format!("{v:+} MHz");
         slider(ui, "Base Clock Offset", &mut t.core_offset, tuning::CORE_OFFSET, 5, plus);
@@ -345,7 +355,7 @@ impl App {
             }
         });
         let floor = self.snap.factory.get(&(Mode::Silent, which)).copied();
-        let temp = if which == Fan::Gpu { self.snap.gpu.as_ref().map(|g| g.temp as u16) } else { self.snap.cpu_temp };
+        let temp = if which == Fan::Gpu { self.snap.gpu.as_ref().map(|g| g.temp as u16).filter(|t| *t > 0) } else { self.snap.cpu_temp };
         let plot = Rect::from_min_max(r.min + vec2(6.0, 36.0), r.max - vec2(6.0, 4.0));
         if let Some(next) = chart(ui, plot, name, own.unwrap_or(factory), floor, temp) {
             edit.tuning.curves[which as usize] = Some(next);

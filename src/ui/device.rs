@@ -3,7 +3,7 @@ use super::{App, Question, icons::{self, Icon}, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use g_matrix::{
     audio::{End, Level, Meter},
-    aura::{Effect, Lighting, Speed},
+    aura::{Effect, Lighting, Lights, Speed},
     config::{Action, KEYS},
     gpu::GpuMode,
     painter::{self, Scene},
@@ -147,7 +147,7 @@ impl App {
     fn app_table(&mut self, ui: &mut Ui, only_gpu: bool) {
         let apps: Vec<_> = self.snap.apps.iter().filter(|a| a.on_gpu || !only_gpu).cloned().collect();
         if apps.is_empty() {
-            muted(ui, if only_gpu { "No apps are using the NVIDIA GPU." } else { "Reading running apps\u{2026}" });
+            muted(ui, if only_gpu { "No apps are using the dedicated GPU." } else { "Reading running apps\u{2026}" });
         }
         for app in apps {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -199,15 +199,19 @@ impl App {
         };
         let optimized = self.snap.config.gpu_optimized;
         let on = |m| current == m && !(optimized && m != GpuMode::Ultimate);
-        let items = [
-            Tile { icon: Icon::Bolt, name: "Ultimate", about: "The screen runs on the NVIDIA GPU. Fastest. Needs a restart.", on: on(GpuMode::Ultimate) },
+        let has = |m| self.snap.gpu_choices.contains(&m);
+        let all = [
+            Tile { icon: Icon::Bolt, name: "Ultimate", about: "The screen runs on the dedicated GPU. Fastest. Needs a restart.", on: on(GpuMode::Ultimate) },
             Tile { icon: Icon::Chip, name: "Standard", about: "Windows picks the GPU for each app.", on: on(GpuMode::Standard) },
-            Tile { icon: Icon::Leaf, name: "Eco Mode", about: "Turns the NVIDIA GPU off for the longest battery life.", on: on(GpuMode::Eco) },
+            Tile { icon: Icon::Leaf, name: "Eco Mode", about: "Turns the dedicated GPU off for the longest battery life.", on: on(GpuMode::Eco) },
             Tile { icon: Icon::Auto, name: "Optimized", about: "Eco Mode on battery, Standard when plugged in.", on: optimized },
         ];
+        // Not every laptop has all of them.
+        let shown = [has(GpuMode::Ultimate), has(GpuMode::Standard), has(GpuMode::Eco), has(GpuMode::Eco)];
+        let (at, items): (Vec<usize>, Vec<Tile>) = all.into_iter().enumerate().filter(|(i, _)| shown[*i]).unzip();
         let pending = self.snap.restart_pending;
         let clicked = ui.add_enabled_ui(!pending, |ui| tiles(ui, &items, true, 4)).inner;
-        match clicked {
+        match clicked.map(|i| at[i]) {
             Some(3) => self.send(Command::SetGpuOptimized(!optimized)),
             Some(i) => {
                 let target = [GpuMode::Ultimate, GpuMode::Standard, GpuMode::Eco][i];
@@ -232,8 +236,12 @@ impl App {
         } else if current == GpuMode::Ultimate {
             muted(ui, "To use Eco Mode or Optimized, switch to Standard and restart first.");
         }
+        // Only NVIDIA's driver tells which apps use it.
+        if self.snap.gpu.as_ref().is_some_and(|g| !g.nvidia) {
+            return;
+        }
         ui.add_space(12.0);
-        section(ui, "Apps using the NVIDIA GPU");
+        section(ui, "Apps using the dedicated GPU");
         ui.horizontal(|ui| {
             let any = self.snap.apps.iter().any(|a| a.on_gpu);
             if ui.add_enabled_ui(any, |ui| button(ui, "Stop all")).inner.clicked() {
@@ -247,12 +255,18 @@ impl App {
     }
 
     /// The four zone colors to draw for `light`: the real ones if the keyboard is being shown them now.
-    pub(super) fn preview_colors(&self, ctx: &egui::Context, light: Lighting) -> [[u8; 3]; 4] {
+    pub(super) fn preview_colors(&self, ctx: &egui::Context, mut light: Lighting) -> [[u8; 3]; 4] {
         if painter::moves(light.effect) {
             super::motion::keep_moving(ctx);
         }
         if light == self.snap.config.lighting && let Some(colors) = painter::now() {
             return colors;
+        }
+        if matches!(self.snap.lights, Lights::Level | Lights::White) && light.effect != Effect::Dark {
+            light.colors = [[255; 3]; 4];
+        }
+        if self.snap.lights == Lights::Level {
+            light.effect = Effect::Static;
         }
         let scene = Scene {
             light,
@@ -265,10 +279,12 @@ impl App {
 
     /// The effect picker, also used by Aura Sync.
     pub(super) fn lighting(&mut self, ui: &mut Ui) {
-        if !self.snap.keyboard {
-            muted(ui, "No ASUS RGB keyboard was found on this laptop.");
+        let lights = self.snap.lights;
+        if lights == Lights::None {
+            muted(ui, "No keyboard light was found that G-Matrix can control.");
             return;
         }
+        let effects = lights.effects();
         let saved = self.snap.config.lighting;
         let settled = |l: &(Lighting, Option<Instant>)| l.1.is_some_and(|t| l.0 == saved || t.elapsed().as_secs() >= 2);
         if self.light.as_ref().is_some_and(settled) {
@@ -280,15 +296,18 @@ impl App {
         let cell = vec2(90.0, 104.0);
         let room = ui.available_width() - side - 20.0;
         let per_row = ((room / cell.x) as usize).clamp(3, 8);
-        let grid = 34.0 + Effect::ALL.len().div_ceil(per_row) as f32 * cell.y;
+        let grid = 34.0 + effects.len().div_ceil(per_row) as f32 * cell.y;
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), (grid + 196.0).max(430.0)), Sense::hover());
         // Pointing at an effect shows it in the preview without choosing it.
         let mut pointed = None;
         let left = Rect::from_min_size(area.min, vec2(area.width() - side - 20.0, area.height()));
         super::home::within(ui, left, |ui| {
-            section(ui, "Basic Effects");
+            section(ui, if effects.is_empty() { "Keyboard backlight" } else { "Basic Effects" });
+            if effects.is_empty() {
+                muted(ui, "This keyboard has brightness levels, but no colors or effects.");
+            }
             let top = ui.cursor().min + vec2(0.0, 8.0);
-            for (i, effect) in Effect::ALL.into_iter().enumerate() {
+            for (i, effect) in effects.iter().copied().enumerate() {
                 let r = Rect::from_min_size(top + vec2((i % per_row) as f32 * cell.x, (i / per_row) as f32 * cell.y), cell);
                 let response = ui.interact(r.shrink(4.0), ui.scope_id().with(("effect", i)), Sense::click());
                 let on = light.effect == effect;
@@ -310,7 +329,7 @@ impl App {
         });
         let shown = Lighting { effect: pointed.unwrap_or(light.effect), ..light };
         let stage = Rect::from_min_size(area.min + vec2(0.0, grid + 4.0), vec2(room, 188.0));
-        section_at(ui, stage.min, &format!("Preview: {}", shown.effect.name()));
+        section_at(ui, stage.min, &if effects.is_empty() { "Preview".into() } else { format!("Preview: {}", shown.effect.name()) });
         let size = vec2(stage.width().min(560.0), 156.0);
         let zones = self.preview_colors(ui.ctx(), shown);
         let level = [0.0, 0.45, 0.72, 1.0][shown.brightness.min(3) as usize];
@@ -329,13 +348,13 @@ impl App {
         ui.painter().rect(panel, 0.0, WELL, Stroke::new(1.0, LINE), StrokeKind::Inside);
         brackets(ui.painter(), panel, 7.0, Stroke::new(1.5, SOFT));
         super::home::within(ui, panel.shrink(18.0), |ui| {
-            ui.label(egui::RichText::new(light.effect.name()).font(bold(13.5)));
+            ui.label(egui::RichText::new(if effects.is_empty() { "Backlight" } else { light.effect.name() }).font(bold(13.5)));
             ui.separator();
             if !light.effect.about().is_empty() {
                 muted(ui, light.effect.about());
             }
             ui.add_space(6.0);
-            let count = light.effect.colors();
+            let count = lights.colors(light.effect);
             if count > 0 {
                 ui.label("Color");
                 ui.horizontal(|ui| {
@@ -349,7 +368,7 @@ impl App {
                 }
                 ui.add_space(8.0);
             }
-            if light.effect.has_speed() {
+            if !effects.is_empty() && light.effect.has_speed() {
                 let mut at = Speed::ALL.iter().position(|s| *s == light.speed).unwrap_or(1) as i32;
                 stops(ui, "Speed", &mut at, 2, |v| Speed::ALL[v as usize].name().into());
                 light.speed = Speed::ALL[at as usize];
@@ -362,7 +381,7 @@ impl App {
             stops(ui, "BRIGHTNESS", &mut level, 3, |v| format!("{}%", [0, 33, 67, 100][v as usize]));
             light.brightness = level as u8;
         });
-        if light.effect.is_live() {
+        if light.effect.is_live() && !effects.is_empty() {
             muted(ui, "G-Matrix draws this effect, so keep it open. It can stay in the tray.");
         }
         // Applied when the mouse is released, so dragging does not flood the keyboard.

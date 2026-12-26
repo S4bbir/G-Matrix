@@ -26,6 +26,12 @@ Build it (see below) and run `target\release\g-matrix.exe`. It needs ASUS's Syst
 | Display Settings | Nine GameVisual presets, refresh rate, brightness |
 | Feature Library | Stop and restart ASUS's background services |
 
+## Laptops
+
+Built and tested on a ROG Strix G16 (G614PH). Other ROG, TUF Gaming, Zenbook, Vivobook, ExpertBook and ProArt laptops are supported from G-Helper's public source and tested only against simulated laptops. G-Matrix asks the firmware what is there and hides most of what is not: a Zenbook, for example, gets modes, charge limit and backlight level, but usually no fan curves.
+
+If something does not work, open **Settings > About > Compatibility report** on that laptop (or run `gmatrix-cli report`) and save the file. It has no serial number.
+
 ## What is left out
 
 - **FPS counter:** needs administrator-level tracing of other programs.
@@ -41,13 +47,14 @@ GameVisual presets are G-Matrix's own color filters, not ASUS's color profiles.
 
 - Fan curves never go below ASUS's own Silent curve from 70°C up.
 - CPU power limits stay within 30-90 W sustained and 30-125 W boosted. The laptop does not report its real limits, so these are cautious choices.
-- Eco is refused while the screen runs on the NVIDIA GPU.
+- Thin models get lower power limits than that.
+- Eco is refused while the screen runs on the dedicated GPU.
 - `g-matrix.exe --read-only` shows everything and changes nothing.
 - G-Matrix asks for administrator rights only for GPU clock offsets and ASUS services, one task at a time.
 
 ## Command line
 
-`gmatrix-cli status`, `json`, `mode NAME`, `charge PERCENT`, `selftest`.
+`gmatrix-cli status`, `report`, `json`, `mode NAME`, `charge PERCENT`, `selftest`.
 
 ## Build
 

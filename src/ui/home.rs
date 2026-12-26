@@ -1,6 +1,6 @@
 use super::{App, Page, icons::{self, Icon}, motion, short_model, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
-use g_matrix::{gpu::GpuMode, service::Command, tuning};
+use g_matrix::{aura::{Lights, is_built_in}, gpu::GpuMode, service::Command, tuning};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -107,26 +107,10 @@ impl App {
         let box_top = r.bottom() - 150.0;
         let button_top = box_top - 78.0;
         let names_top = button_top - 74.0;
-        let height = (names_top - r.top() - 60.0).clamp(120.0, 260.0);
-        let picture = Rect::from_center_size(pos2(r.center().x, (r.top() + names_top) / 2.0), vec2(height * 1.42, height));
-        if self.photo.is_none() && Photo::fits(&self.snap.model) {
-            self.photo = Photo::load(ui.ctx());
-        }
-        // The drawn keyboard shows the same colors as the real one.
-        let light = self.snap.config.lighting;
-        let zones = if self.snap.keyboard { self.preview_colors(ui.ctx(), light) } else { [[0; 3]; 4] };
-        let level = [0.0, 0.5, 0.75, 1.0][light.brightness.min(3) as usize];
+        self.laptop_picture(ui, Rect::from_min_max(r.min + vec2(10.0, 14.0), pos2(r.right() - 10.0, names_top - 12.0)));
         let p = ui.painter();
-        if let Some(photo) = &self.photo {
-            let room = vec2(r.width() - 20.0, names_top - r.top() - 26.0);
-            let k = (room / Photo::SIZE).min_elem().min(400.0 / Photo::SIZE.x);
-            let place = Rect::from_center_size(pos2(r.center().x, r.top() + 14.0 + room.y / 2.0), Photo::SIZE * k);
-            photo.draw(p, place, |x| zone_color(&zones, x).gamma_multiply(level));
-        } else {
-            laptop(p, picture, |x| mix(TRACK, zone_color(&zones, x), level * 0.85));
-        }
         text(p, pos2(r.center().x, names_top + 8.0), Align2::CENTER_CENTER, short_model(&self.snap.model), wide(17.0), TEXT);
-        let gpu = self.snap.gpu.as_ref().map_or("NVIDIA GPU is off", |g| g.name.as_str());
+        let gpu = self.snap.gpu.as_ref().map_or(if self.snap.gpu_mode == Some(GpuMode::Eco) { "Dedicated GPU is off" } else { "" }, |g| g.name.as_str());
         text(p, pos2(r.center().x, names_top + 34.0), Align2::CENTER_CENTER, &self.snap.cpu.name, font(11.5), SOFT);
         text(p, pos2(r.center().x, names_top + 50.0), Align2::CENTER_CENTER, gpu, font(11.5), SOFT);
         let b = Rect::from_center_size(pos2(r.center().x, button_top + 18.0), vec2(246.0, 32.0));
@@ -134,10 +118,12 @@ impl App {
             self.page = Page::System;
         }
 
+        let (has_keyboard, others) = self.parts();
+        let count = others.len() + has_keyboard as usize;
         let area = Rect::from_min_max(pos2(r.left(), box_top), r.max);
         let p = ui.painter();
         stripes(p, area.left_top() + vec2(12.0, 0.0), RED);
-        text(p, area.left_top() + vec2(44.0, 0.0), Align2::LEFT_CENTER, format!("Devices ({})", self.snap.devices.len()), font(13.0), TEXT);
+        text(p, area.left_top() + vec2(44.0, 0.0), Align2::LEFT_CENTER, format!("Devices ({count})"), font(13.0), TEXT);
         let frame = Rect::from_min_max(area.min + vec2(0.0, 14.0), area.max);
         brackets(p, frame, 12.0, Stroke::new(1.0, SOFT));
         p.line_segment([frame.left_top(), frame.right_top()], Stroke::new(1.0, LINE));
@@ -148,11 +134,63 @@ impl App {
         if response.clicked() {
             self.page = Page::Devices;
         }
-        for (i, (_, name)) in self.snap.devices.iter().take(3).enumerate() {
-            let c = pos2(frame.left() + 74.0 + i as f32 * 140.0, frame.center().y);
-            icons::draw(ui.painter(), c - vec2(0.0, 14.0), 48.0, super::pages::device_icon(name), SOFT);
-            let name = super::pages::device_name(name);
-            short(ui.painter(), c + vec2(0.0, 40.0), Align2::CENTER_CENTER, &name, font(11.5), SOFT, 130.0);
+        let mut x = frame.left() + 16.0;
+        if has_keyboard {
+            let place = Rect::from_min_max(pos2(x, frame.top() + 10.0), pos2(x + 204.0, frame.bottom() - 6.0));
+            let response = ui.interact(place, Id::unique("home keyboard"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Laptop keyboard"));
+            let hot = motion::heat(ui, &response);
+            let (zones, level) = self.keyboard_light(ui.ctx());
+            let board = Rect::from_min_max(place.min, place.max - vec2(0.0, 18.0));
+            keyboard(ui.painter(), board, &zones, level);
+            text(ui.painter(), pos2(place.center().x, place.bottom() - 9.0), Align2::CENTER_CENTER, "Laptop keyboard", font(11.5), mix(SOFT, TEXT, hot));
+            if response.clicked() {
+                (self.page, self.tab) = (Page::System, super::device::Tab::Lighting);
+            }
+            x = place.right() + 16.0;
+        }
+        for (_, name) in &others {
+            if x + 104.0 > frame.right() {
+                break;
+            }
+            let c = pos2(x + 52.0, frame.center().y);
+            icons::draw(ui.painter(), c - vec2(0.0, 12.0), 48.0, super::pages::device_icon(name), SOFT);
+            short(ui.painter(), pos2(c.x, frame.bottom() - 15.0), Align2::CENTER_CENTER, &super::pages::device_name(name), font(11.5), SOFT, 100.0);
+            x += 110.0;
+        }
+        if others.is_empty() && x + 150.0 < frame.right() {
+            let middle = (x + frame.right()) / 2.0;
+            centered(ui.painter(), pos2(middle, frame.center().y - 16.0), "Other ASUS devices show up here when you connect them.", font(11.5), MUTED, frame.right() - x - 24.0, 3);
+        }
+    }
+
+    /// Whether the laptop has a keyboard to show, and the ASUS devices connected to it.
+    pub(super) fn parts(&self) -> (bool, Vec<(u16, String)>) {
+        let (own, others): (Vec<_>, Vec<_>) = self.snap.devices.iter().cloned().partition(|(product, name)| is_built_in(*product, name));
+        (!own.is_empty() || self.snap.lights != Lights::None, others)
+    }
+
+    /// The colors and brightness the keyboard has now.
+    pub(super) fn keyboard_light(&self, ctx: &egui::Context) -> ([[u8; 3]; 4], f32) {
+        if self.snap.lights == Lights::None {
+            return ([[0; 3]; 4], 0.0);
+        }
+        let light = self.snap.config.lighting;
+        (self.preview_colors(ctx, light), [0.0, 0.5, 0.75, 1.0][light.brightness.min(3) as usize])
+    }
+
+    /// Draws the laptop with the light it has now, as large as fits in `room`.
+    pub(super) fn laptop_picture(&mut self, ui: &Ui, room: Rect) {
+        if self.photo.is_none() && Photo::fits(&self.snap.model) {
+            self.photo = Photo::load(ui.ctx());
+        }
+        let (zones, level) = self.keyboard_light(ui.ctx());
+        if let Some(photo) = &self.photo {
+            let k = (room.size() / Photo::SIZE).min_elem().min(400.0 / Photo::SIZE.x);
+            photo.draw(ui.painter(), Rect::from_center_size(room.center(), Photo::SIZE * k), |x| zone_color(&zones, x).gamma_multiply(level));
+        } else {
+            let height = (room.height() - 20.0).min(room.width() / 1.42).clamp(60.0, 260.0);
+            laptop(ui.painter(), Rect::from_center_size(room.center(), vec2(height * 1.42, height)), |x| mix(TRACK, zone_color(&zones, x), level * 0.85));
         }
     }
 
@@ -164,6 +202,10 @@ impl App {
         let line = |name, value: String| Reading { name, value, share: None, rpm: None };
         let bar = |name, value: String, share: f32| Reading { name, value, share: Some(share), rpm: None };
         let gpu = match &s.gpu {
+            Some(g) if !g.nvidia => {
+                let heat = (g.temp > 0).then(|| line("Temperature", format!("{} \u{b0}C", g.temp)));
+                [bar("Usage", format!("{} %", g.load), g.load as f32 / 100.0)].into_iter().chain(heat).collect()
+            }
             Some(g) => vec![
                 bar("Frequency", format!("{} MHz", g.mhz), g.mhz as f32 / 3200.0),
                 bar("Usage", format!("{} %", g.load), g.load as f32 / 100.0),
@@ -182,11 +224,11 @@ impl App {
         ];
         let rpm = |v: Option<u32>| v.map_or("--".into(), |v| format!("{v} RPM"));
         let mut fan = vec![];
-        for (name, v) in ["CPU Fan", "GPU Fan"].into_iter().zip(s.fans) {
-            fan.push(Reading { rpm: v.or(Some(0)), ..bar(name, rpm(v), v.unwrap_or(0) as f32 / 7000.0) });
-        }
-        if s.fans[2].is_some() {
-            fan.push(Reading { rpm: s.fans[2], ..line("3rd Fan", rpm(s.fans[2])) });
+        for (i, (name, v)) in ["CPU Fan", "GPU Fan", "3rd Fan"].into_iter().zip(s.fans).enumerate() {
+            // Not every laptop has a third fan.
+            if i < 2 || v.is_some() {
+                fan.push(Reading { rpm: v.or(Some(0)), ..bar(name, rpm(v), v.unwrap_or(0) as f32 / 7000.0) });
+            }
         }
         let of = |a: u64, b: u64| (format!("{:.1} / {:.1} GB", a as f64 / GIB, b as f64 / GIB), a as f32 / b.max(1) as f32);
         let (disk, ram) = (of(s.cpu.disk_used, s.cpu.disk_total), of(s.cpu.memory_used, s.cpu.memory_total));

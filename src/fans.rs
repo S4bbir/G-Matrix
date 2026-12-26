@@ -84,14 +84,17 @@ impl Fan {
     }
 }
 
-/// Fan speed in RPM. The firmware reports hundreds.
+/// Fan speed in RPM. The firmware reports hundreds, and nonsense for fans some models lack.
 pub fn speed(acpi: &dyn Acpi, fan: Fan) -> Option<u32> {
-    acpi.value(fan.speed_id()).map(|v| v as u32 * 100)
+    acpi.value(fan.speed_id()).filter(|v| *v <= 120).map(|v| v as u32 * 100)
 }
 
 /// Fan power (percent) at fixed temperatures, so every curve covers the whole range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Curve(pub [u8; 8]);
+
+/// Shown for a fan whose factory curve the firmware does not tell.
+pub const TYPICAL: Curve = Curve([10, 10, 15, 25, 40, 55, 75, 90]);
 
 pub const CURVE_TEMPS: [u8; 8] = [30, 40, 50, 60, 70, 80, 90, 100];
 /// From this temperature up, a custom curve may not be quieter than ASUS's Silent curve.
@@ -102,12 +105,18 @@ impl Curve {
     /// Converts the firmware's layout: eight temperatures, then eight fan powers.
     pub fn from_firmware(raw: &[u8; 16]) -> Option<Self> {
         let (temps, powers) = raw.split_at(8);
-        let sane = temps.windows(2).all(|w| w[0] <= w[1])
-            && (1..=110).contains(&temps[0])
-            && temps[7] <= 110
-            && powers.iter().all(|p| *p <= 100)
-            && powers[7] > 0;
-        sane.then(|| Self(CURVE_TEMPS.map(|t| interpolate(temps, powers, t))))
+        if temps.iter().any(|t| !(1..=110).contains(t)) || powers[7] == 0 {
+            return None;
+        }
+        // Some models list a temperature twice or out of order, or more than full power.
+        let mut rising = [0; 8];
+        let mut last = 0;
+        for (slot, t) in rising.iter_mut().zip(temps) {
+            last = last.max(*t);
+            *slot = last;
+        }
+        let powers: Vec<u8> = powers.iter().map(|p| (*p).min(100)).collect();
+        Some(Self(CURVE_TEMPS.map(|t| interpolate(&rising, &powers, t))))
     }
 
     pub fn to_firmware(self) -> [u8; 16] {
@@ -154,7 +163,16 @@ pub fn factory_curve(acpi: &dyn Acpi, fan: Fan, mode: Mode) -> Option<Curve> {
 /// Applies a curve after making it safe, and returns what was really sent.
 pub fn apply_curve(acpi: &dyn Acpi, fan: Fan, curve: Curve) -> Result<Curve> {
     let safe = curve.made_safe(factory_curve(acpi, fan, Mode::Silent));
-    acpi.write(fan.curve_id(), &safe.to_firmware())?;
+    if let Err(e) = acpi.write(fan.curve_id(), &safe.to_firmware()) {
+        // Older models only take a lowest and a highest power.
+        let range = match fan {
+            Fan::Cpu => id::CPU_RANGE,
+            Fan::Gpu => id::GPU_RANGE,
+            Fan::Mid => return Err(e),
+        };
+        let part = |power: u8| (power as u16 * 255 / 100) as u8;
+        acpi.write(range, &[part(safe.0[0]), part(safe.0[7])])?;
+    }
     Ok(safe)
 }
 
@@ -172,6 +190,23 @@ mod tests {
         assert_eq!(curve.0[1], 12);
         assert_eq!(curve.0[7], 47);
         assert!(Curve::from_firmware(&[0; 16]).is_none());
+    }
+
+    #[test]
+    fn untidy_factory_curves_are_understood() {
+        let raw = [40, 40, 60, 55, 70, 80, 90, 100, 10, 10, 20, 20, 30, 40, 60, 120];
+        let curve = Curve::from_firmware(&raw).unwrap();
+        assert!(curve.0.is_sorted() && curve.0[7] == 100, "{curve:?}");
+        assert!(Curve::from_firmware(&[0xFF; 16]).is_none());
+    }
+
+    #[test]
+    fn older_models_get_a_range_instead_of_a_curve() {
+        use crate::acpi::fake::Fake;
+        let fake = Fake { refuses: vec![id::CPU_CURVE, id::MID_CURVE], ..Default::default() };
+        apply_curve(&fake, Fan::Cpu, Curve([20, 20, 30, 40, 50, 60, 80, 100])).unwrap();
+        assert_eq!(fake.written(), [(id::CPU_RANGE, vec![51, 255])]);
+        assert!(apply_curve(&fake, Fan::Mid, TYPICAL).is_err());
     }
 
     #[test]

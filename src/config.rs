@@ -132,8 +132,10 @@ pub struct Config {
     pub special_keys: bool,
     pub close_to_tray: bool,
     pub lock_windows_key: bool,
+    /// The last choice, for models that cannot tell it.
+    pub fn_lock: Option<bool>,
     pub sync_power_mode: bool,
-    /// Turn the NVIDIA GPU off on battery and on again when plugged in.
+    /// Turn the dedicated GPU off on battery and on again when plugged in.
     pub gpu_optimized: bool,
     /// 60 Hz on battery, the highest rate when plugged in.
     pub panel_saver: bool,
@@ -166,6 +168,7 @@ impl Default for Config {
             special_keys: false,
             close_to_tray: true,
             lock_windows_key: false,
+            fn_lock: None,
             sync_power_mode: true,
             gpu_optimized: false,
             panel_saver: false,

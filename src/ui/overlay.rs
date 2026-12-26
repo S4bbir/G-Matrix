@@ -1,21 +1,22 @@
 //! The real-time monitor: a small window of its own that stays on top. It only reads.
 use super::{theme::{self, *}, widgets::text};
 use eframe::egui::{self, Align2, Sense, ViewportBuilder, ViewportCommand, pos2, vec2};
-use g_matrix::{acpi::{Acpi, Driver, id}, fans::{self, Fan}, gpu::{self, GpuMode}, sensors::{self, Sensors}, system};
+use g_matrix::{acpi::{Acpi, Driver, Fitted, id}, fans::{self, Fan}, gpu::{self, GpuMode}, sensors::{self, Sensors}, system};
 use std::{sync::{Arc, Mutex}, thread, time::Duration};
 
 type Lines = Vec<(&'static str, String)>;
 
 struct Overlay(Arc<Mutex<Lines>>);
 
-fn read(sensors: &mut Sensors, driver: Option<&Driver>) -> Lines {
+fn read(sensors: &mut Sensors, driver: Option<&Fitted<Driver>>) -> Lines {
     let cpu = sensors.cpu();
-    let temp = driver.and_then(|d| d.value(id::CPU_TEMP)).map_or(String::new(), |t| format!("  {t} \u{b0}C"));
+    let temp = driver.and_then(|d| d.value(id::CPU_TEMP)).filter(|t| (1..=120).contains(t)).map_or(String::new(), |t| format!("  {t} \u{b0}C"));
     let mut lines = vec![("CPU", format!("{:.0} %  {} MHz{temp}", cpu.load, cpu.mhz))];
-    // Asking the NVIDIA GPU anything while it is off would wake it.
+    // Asking the dedicated GPU anything while it is off would wake it.
     if driver.and_then(|d| gpu::current(d)) != Some(GpuMode::Eco) {
-        if let Some(g) = sensors.gpu() {
-            lines.push(("GPU", format!("{} %  {} MHz  {} \u{b0}C  {:.0} W", g.load, g.mhz, g.temp, g.watts)));
+        if let Some(g) = sensors.gpu(driver.and_then(|d| d.value(id::GPU_TEMP)).filter(|t| (1..=120).contains(t))) {
+            let heat = if g.temp > 0 { format!("  {} \u{b0}C", g.temp) } else { String::new() };
+            lines.push(if !g.nvidia { ("GPU", format!("{} %{heat}", g.load)) } else {("GPU", format!("{} %  {} MHz  {} \u{b0}C  {:.0} W", g.load, g.mhz, g.temp, g.watts))});
         }
     }
     let gib = (1u64 << 30) as f64;
@@ -67,7 +68,7 @@ pub fn run() -> eframe::Result {
         let (shared, ctx) = (lines.clone(), cc.egui_ctx.clone());
         thread::spawn(move || {
             system::see_through("G-Matrix monitor", 215);
-            let (mut sensors, driver) = (Sensors::default(), Driver::open().ok());
+            let (mut sensors, driver) = (Sensors::default(), Fitted::open().ok());
             loop {
                 let now = read(&mut sensors, driver.as_ref());
                 *shared.lock().unwrap_or_else(|e| e.into_inner()) = now;

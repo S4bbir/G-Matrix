@@ -102,21 +102,23 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// How long a keyboard needs between colors. Those without lamps are slower.
+    pub fn pace_ms(&self) -> u64 {
+        if self.lamps.is_some() { 0 } else { 100 }
+    }
     pub fn open() -> Result<Self> {
         let devices = hid::asus_devices();
         let lamps = Lamps::open(&devices);
         if let Some(lamps) = &lamps {
             aura::lamps_on()?;
             lamps.take()?;
-        } else if !aura::is_lit(&devices) {
-            return Err("No ASUS RGB keyboard was found.".into());
         }
         Ok(Self { lamps })
     }
     pub fn show(&self, colors: &Colors) -> Result<()> {
         match &self.lamps {
             Some(lamps) => lamps.show(colors),
-            None => aura::show_zones(*colors),
+            None => aura::show(*colors),
         }
     }
 }

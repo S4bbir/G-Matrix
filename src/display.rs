@@ -106,10 +106,10 @@ pub fn panel() -> Option<Panel> {
     })
 }
 
-/// Whether the built-in screen runs on the NVIDIA GPU. `None` if Windows cannot say.
-pub fn panel_on_nvidia() -> Option<bool> {
+/// Whether the built-in screen runs on the dedicated GPU. `None` if Windows cannot say.
+pub fn panel_on_dedicated() -> Option<bool> {
     let adapter = panel()?.adapter;
-    (!adapter.is_empty()).then(|| adapter.to_ascii_uppercase().contains("NVIDIA"))
+    (!adapter.is_empty()).then(|| crate::gpu::is_dedicated(&adapter))
 }
 
 pub fn set_refresh_rate(hz: u32) -> Result<()> {

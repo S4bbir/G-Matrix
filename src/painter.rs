@@ -206,7 +206,7 @@ fn paint(shared: &Shared) {
                 _ => canvas = None,
             }
         }
-        thread::sleep(Duration::from_millis(wait));
+        thread::sleep(Duration::from_millis(wait.max(canvas.as_ref().map_or(0, Canvas::pace_ms))));
     }
 }
 

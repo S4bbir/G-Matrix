@@ -35,9 +35,15 @@ pub fn read_user_registry(key: &str, name: &str) -> Option<String> {
     read_registry(HKEY_CURRENT_USER, key, name)
 }
 
+/// "ROG Strix G16 G614PH_G614PH" becomes "ROG Strix G16 G614PH". Some names have a line inside too,
+/// as in "VivoBook_ASUSLaptop X515EA_X515EA".
+fn model_name(raw: &str) -> String {
+    raw.rsplit_once('_').map_or(raw, |(name, _)| name).replace('_', " ").trim().to_owned()
+}
+
 pub fn model() -> String {
     read_registry(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName")
-        .map(|m| m.split('_').next().unwrap_or(&m).to_owned())
+        .map(|m| model_name(&m))
         .unwrap_or_else(|| "Unknown laptop".into())
 }
 
@@ -45,6 +51,15 @@ pub fn cpu_name() -> String {
     read_registry(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
         .map(|n| n.trim().to_owned())
         .unwrap_or_default()
+}
+
+/// Names of the graphics adapters Windows has a driver for.
+pub fn graphics_adapters() -> Vec<String> {
+    const CLASS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    let mut names: Vec<String> =
+        (0..16).filter_map(|i| read_registry(HKEY_LOCAL_MACHINE, &format!("{CLASS}\\{i:04}"), "DriverDesc")).collect();
+    names.dedup();
+    names
 }
 
 pub fn cpu_base_mhz() -> Option<u32> {
@@ -153,5 +168,19 @@ pub fn claim_single_instance() -> bool {
         let handle = CreateMutexW(ptr::null(), 0, wide("Local\\G-Matrix-app").as_ptr());
         // The handle is kept open on purpose for as long as the app runs.
         !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn model_names_lose_only_their_repeated_code() {
+        for (raw, name) in [
+            ("ROG Strix G16 G614PH_G614PH", "ROG Strix G16 G614PH"),
+            ("VivoBook_ASUSLaptop X515EA_X515EA", "VivoBook ASUSLaptop X515EA"),
+            ("Zenbook UX425", "Zenbook UX425"),
+        ] {
+            assert_eq!(super::model_name(raw), name);
+        }
     }
 }

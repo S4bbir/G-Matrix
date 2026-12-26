@@ -282,7 +282,7 @@ impl App {
             return;
         }
         let mut x = r.left() - 18.0;
-        let gpu = self.snap.gpu.as_ref().map(|g| g.temp);
+        let gpu = self.snap.gpu.as_ref().map(|g| g.temp).filter(|t| *t > 0);
         for (name, temp) in [("GPU", gpu), ("CPU", self.snap.cpu_temp.map(u32::from))] {
             let Some(temp) = temp.filter(|t| *t > 0) else { continue };
             let color = if temp >= 90 { WARN } else { TEXT };
@@ -367,18 +367,18 @@ impl App {
             Question::RemoveManual(_) => ("Remove this manual mode?", "Its fan curves and power settings are deleted.", "Remove"),
             Question::RemoveMacro(_) => ("Remove this macro?", "Keys that play it stop doing anything.", "Remove"),
             Question::Gpu(GpuMode::Eco) => (
-                "Turn off the NVIDIA GPU?",
-                "Save your work and close games and 3D apps first. Apps using the NVIDIA GPU may close, and screens connected to it will go dark.",
+                "Turn off the dedicated GPU?",
+                "Save your work and close games and 3D apps first. Apps using the dedicated GPU may close, and screens connected to it will go dark.",
                 "Turn off GPU",
             ),
             Question::Gpu(GpuMode::Standard) if self.snap.gpu_mode == Some(GpuMode::Eco) => (
-                "Turn the NVIDIA GPU back on?",
+                "Turn the dedicated GPU back on?",
                 "The screen may flicker for a few seconds.",
                 "Turn on GPU",
             ),
             Question::Gpu(GpuMode::Ultimate) => (
                 "Switch to Ultimate?",
-                "The screen will run on the NVIDIA GPU after a restart. The battery drains faster in this mode.",
+                "The screen will run on the dedicated GPU after a restart. The battery drains faster in this mode.",
                 "Switch to Ultimate",
             ),
             Question::Gpu(_) => (

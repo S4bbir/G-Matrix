@@ -27,10 +27,18 @@ fn main() -> eframe::Result {
         viewport: ViewportBuilder::default()
             .with_title("G-Matrix")
             .with_inner_size([1280.0, 764.0])
-            .with_min_inner_size([1080.0, 680.0])
+            .with_min_inner_size([1000.0, 600.0])
             .with_visible(!has("--tray"))
             .with_icon(IconData { rgba: icon::rgba(64), width: 64, height: 64 }),
         ..Default::default()
     };
-    eframe::run_native("G-Matrix", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, read_only, has("--tray"), page)))))
+    let result = eframe::run_native("G-Matrix", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, read_only, has("--tray"), page)))));
+    if let Err(e) = &result {
+        // Without this the program would just vanish.
+        rfd::MessageDialog::new()
+            .set_title("G-Matrix could not open")
+            .set_description(format!("{e}\n\nUpdate the graphics driver from ASUS's support page for this laptop, then try again."))
+            .show();
+    }
+    result
 }

@@ -25,6 +25,19 @@ The keyboard is USB `0B05:19B6`: lighting packets start with `0x5D`, special key
 
 Not present on this laptop: mini-LED, ScreenPad, XG Mobile, camera shutter, status LED, CPU core control.
 
+## Other ASUS laptops
+
+From G-Helper's source, not checked on real hardware. The rules are in `src/laptop.rs`, and `Fitted` in `src/acpi.rs` applies them.
+
+- Zenbook, Vivobook, ExpertBook and ProArt use other numbers for modes (`0x110019`, with Silent and the fastest mode swapped), eco (`0x90120`) and the GPU switch (`0x90026`).
+- TUF and office keyboards are lit through the firmware: color `0x100056` or `0x10005A`, level `0x50021`, states `0x100057`. New TUF models also have a USB keyboard, so both are told.
+- Many special keys arrive as the Windows event `AsusAtkWmiEvent` in `ROOT\WMI`, with the same codes as over USB.
+- Fn lock is reversed on TUF. Some models take only 60, 80 or 100% as charge limit.
+- Laptops with only AMD parts limit the processor with `0x1200B0`. The ten-second limit is only for AMD processors.
+- Models without fan curves may take a lowest and a highest fan power instead (`0x110022`, `0x110023`).
+- GPUs other than NVIDIA's are read from Windows' own counters: name, load and, if the firmware tells it, temperature.
+- The program contains the C runtime, because a clean PC may lack `vcruntime140.dll`.
+
 ## Icons and animation
 
 - Icons are SVG drawings made for this app (`src/ui/icons.rs`), rendered with `resvg` at the exact screen size. They are not ASUS's files.
@@ -38,7 +51,7 @@ Not present on this laptop: mini-LED, ScreenPad, XG Mobile, camera shutter, stat
 
 ## Tested
 
-- 58 automated tests: packets, icons, animation, limits, settings, game profiles, read-only mode, and the interface. The interface tests press almost every control on every page (not those that open another program) against a stand-in laptop, and check the commands sent by the main ones.
+- 86 automated tests, including simulated TUF, Zenbook, Flow and older Strix laptops: packets, icons, animation, limits, settings, game profiles, read-only mode, and the interface. The interface tests press almost every control on every page (not those that open another program) against a stand-in laptop, and check the commands sent by the main ones.
 - On the laptop: all readings, every page, start in tray, open from tray, close to tray, and the real-time monitor.
 - On the laptop: writing the current overdrive and start-up sound values back unchanged.
 

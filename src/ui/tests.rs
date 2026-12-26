@@ -3,7 +3,7 @@
 use super::*;
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
 use g_matrix::{
-    aura::{Effect, Hotkey},
+    aura::{Effect, Hotkey, Lights},
     config::{Action, Game},
     fans::{Curve, Fan, Mode},
     input::{Input, Macro, Step},
@@ -22,8 +22,10 @@ struct Window {
 }
 
 fn laptop() -> Snapshot {
-    let mut s = Snapshot { ready: true, model: "ROG Strix G16 G614PH".into(), mode_supported: true, keyboard: true, ..Default::default() };
-    (s.power_limits, s.gpu_boost, s.gpu_temp_target, s.charge_limit_supported) = (true, true, true, true);
+    let mut s = Snapshot { ready: true, model: "ROG Strix G16 G614PH".into(), mode_supported: true, lights: Lights::Zones, ..Default::default() };
+    (s.gpu_boost, s.gpu_temp_target, s.charge_limit_supported) = (true, true, true);
+    s.power = tuning::PowerControls { cpu: true, fast: true, shared: false };
+    s.gpu_choices = GpuMode::ALL.to_vec();
     s.gpu_mode = Some(GpuMode::Standard);
     s.overdrive = Some(true);
     s.boot_sound = Some(false);
@@ -274,4 +276,52 @@ fn polished_pages_send_the_right_commands() {
         Window::open(page, tab, empty.clone()).at(name);
     }
     Window::open(Page::System, device::Tab::Audio, empty);
+}
+
+/// Opens every page as other laptops would show it.
+#[test]
+fn every_page_works_on_other_laptops() {
+    let tuf = {
+        let mut s = laptop();
+        (s.model, s.lights) = ("ASUS TUF Gaming A15 FA507NV".into(), Lights::Firmware);
+        s.gpu_choices = vec![GpuMode::Eco, GpuMode::Standard];
+        s.gpu = Some(g_matrix::sensors::Gpu { name: "AMD Radeon RX 7600S".into(), load: 7, ..Default::default() });
+        s
+    };
+    let zenbook = Snapshot { ready: true, model: "ASUS Zenbook 14 UX3405MA".into(), lights: Lights::Level, mode_supported: true, ..Default::default() };
+    let bare = Snapshot { ready: true, driver_error: Some("The driver is missing.".into()), ..Default::default() };
+    for snapshot in [tuf.clone(), zenbook.clone(), bare.clone()] {
+        for tab in device::Tab::ALL.map(|t| t.0) {
+            Window::open(Page::System, tab, snapshot.clone());
+        }
+        for page in [Page::Home, Page::Manual, Page::Aura, Page::Display, Page::Settings, Page::Lights, Page::Devices, Page::Features] {
+            Window::open(page, NONE, snapshot.clone());
+        }
+    }
+    let has = |w: &Window, name: &str| w.names.iter().any(|(n, _)| n == name);
+    let mut w = Window::open(Page::System, device::Tab::Gpu, tuf.clone());
+    assert!(!has(&w, "Ultimate"));
+    w.click("Eco Mode");
+    assert!(matches!(w.app.question, Some(Question::Gpu(GpuMode::Eco))));
+    let mut w = Window::open(Page::System, device::Tab::Gpu, tuf.clone());
+    w.click("Optimized");
+    assert!(matches!(w.only(), Command::SetGpuOptimized(true)));
+    let w = Window::open(Page::System, device::Tab::Lighting, tuf);
+    assert!(has(&w, "Breathing") && has(&w, "Music Pulse") && !has(&w, "Rainbow") && !has(&w, "Four Zones"));
+    let w = Window::open(Page::System, device::Tab::Lighting, zenbook);
+    assert!(has(&w, "BRIGHTNESS") && !has(&w, "Static"));
+}
+
+#[test]
+fn the_devices_page_shows_the_laptop_and_what_is_connected() {
+    let mut s = laptop();
+    s.devices = vec![(0x19B6, "N-KEY Device".into()), (0x1958, "ROG KERIS mouse".into())];
+    let mut w = Window::open(Page::Devices, NONE, s.clone());
+    assert_eq!((w.app.parts().0, w.app.parts().1.len()), (true, 1), "the laptop's own keyboard is not a connected device");
+    w.click("Laptop keyboard");
+    assert!(w.app.page == Page::System && w.app.tab == device::Tab::Lighting);
+    s.devices.truncate(1);
+    for page in [Page::Devices, Page::Home] {
+        Window::open(page, NONE, s.clone());
+    }
 }

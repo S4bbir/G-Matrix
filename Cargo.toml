@@ -1,6 +1,6 @@
 [package]
 name = "gmatrix"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "GMatrix: a lightweight control centre for ASUS gaming laptops"
 default-run = "gmatrix"
@@ -37,8 +37,9 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
 strip = true
 
 [build-dependencies]

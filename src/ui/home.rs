@@ -112,7 +112,7 @@ impl App {
         let count = others.len() + has_keyboard as usize;
         let area = Rect::from_min_max(pos2(r.left(), box_top), r.max);
         let p = ui.painter();
-        stripes(p, area.left_top() + vec2(12.0, 0.0), RED);
+        stripes(p, area.left_top() + vec2(12.0, 0.0), accent());
         text(p, area.left_top() + vec2(44.0, 0.0), Align2::LEFT_CENTER, format!("Devices ({count})"), font(13.0), TEXT);
         let frame = Rect::from_min_max(area.min + vec2(0.0, 14.0), area.max);
         brackets(p, frame, 12.0, Stroke::new(1.0, SOFT));
@@ -188,7 +188,7 @@ impl App {
     fn usage(&self, ui: &mut Ui, r: Rect) {
         let s = &self.snap;
         let p = ui.painter();
-        stripes(p, r.left_top() + vec2(10.0, 0.0), RED);
+        stripes(p, r.left_top() + vec2(10.0, 0.0), accent());
         text(p, r.left_top() + vec2(43.0, 0.0), Align2::LEFT_CENTER, "System Usage", bold(13.5), TEXT);
         let line = |name, value: String| Reading { name, value, share: None, rpm: None };
         let bar = |name, value: String, share: f32| Reading { name, value, share: Some(share), rpm: None };
@@ -242,7 +242,7 @@ impl App {
 
     fn modes(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter();
-        stripes(p, r.left_top() + vec2(10.0, 8.0), RED);
+        stripes(p, r.left_top() + vec2(10.0, 8.0), accent());
         text(p, r.left_top() + vec2(43.0, 8.0), Align2::LEFT_CENTER, "Operating Mode", bold(13.5), TEXT);
         let edit = Rect::from_min_size(pos2(r.right() - 126.0, r.top() - 4.0), vec2(126.0, 24.0));
         if button_at(ui, edit, "Edit Manual Mode").clicked() {
@@ -265,9 +265,9 @@ impl App {
         if let Some(at) = items.iter().position(|(id, ..)| active == Some(*id)) {
             let x = motion::glide(ui.ctx(), Id::unique("mode mark"), at as f32, 14.0, 0.003) * width;
             let mark = Rect::from_min_size(strip.min + vec2(x, 0.0), vec2(width, strip.height()));
-            let clear = DEEP_RED.gamma_multiply(0.0);
-            down(ui.painter(), mark.with_min_y(mark.center().y - 10.0), clear, Color32::from_rgb(116, 20, 29));
-            ui.painter().line_segment([mark.left_bottom(), mark.right_bottom()], Stroke::new(2.5, RED));
+            let clear = deep().gamma_multiply(0.0);
+            down(ui.painter(), mark.with_min_y(mark.center().y - 10.0), clear, tone(116, 20, 29));
+            ui.painter().line_segment([mark.left_bottom(), mark.right_bottom()], Stroke::new(2.5, accent()));
         }
         for (i, (id, name, icon)) in items.into_iter().enumerate() {
             let cell = Rect::from_min_size(pos2(r.left() + i as f32 * width, r.top() + 34.0), vec2(width, r.height() - 34.0));
@@ -277,7 +277,7 @@ impl App {
             let chosen = motion::ease(ui.ctx(), response.id.with("on"), on);
             let p = ui.painter();
             if !on && hot > 0.0 {
-                down(p, cell.with_min_y(cell.center().y - 4.0), Color32::TRANSPARENT, Color32::from_rgb(62, 30, 33).gamma_multiply(hot));
+                down(p, cell.with_min_y(cell.center().y - 4.0), Color32::TRANSPARENT, tone(62, 30, 33).gamma_multiply(hot));
             }
             let ink = mix(SOFT, TEXT, hot.max(chosen));
             let size = 1.0 + hot * 0.1 + chosen * 0.08 - push * 0.15;
@@ -316,7 +316,7 @@ fn quarter(ui: &Ui, r: Rect, name: &str, lines: &[Reading]) {
             let share = motion::drift(ui.ctx(), Id::unique(("bar", name, l.name)), share.clamp(0.0, 1.0));
             let track = Rect::from_min_size(pos2(r.left(), y + 9.5), vec2(r.width(), 2.5));
             p.rect_filled(track, 0.0, TRACK);
-            across(p, Rect::from_min_size(track.min, vec2(track.width() * share, 2.5)), BLUE, RED);
+            across(p, Rect::from_min_size(track.min, vec2(track.width() * share, 2.5)), cool(), accent());
             y += 32.0;
         } else {
             y += 17.0;

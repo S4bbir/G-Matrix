@@ -289,6 +289,15 @@ fn the_update_center_lists_what_asus_offers() {
     assert!(!has(&w, "BIOS 316"));
 }
 
+#[test]
+fn the_theme_color_can_be_chosen() {
+    let mut w = Window::open(Page::Settings, NONE, laptop());
+    for (name, color) in &theme::ACCENTS[1..] {
+        w.click(name);
+        assert!(matches!(w.only(), Command::SetAccent(c) if c == *color), "{name}");
+    }
+}
+
 /// Presses every control on every page. Skips those that open another program or a file window.
 #[test]
 fn nothing_crashes_when_everything_is_pressed() {

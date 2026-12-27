@@ -12,6 +12,19 @@ pub struct Laptop {
     pub amd_cpu: bool,
 }
 
+/// The kinds of laptop there is a picture of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    Strix,
+    Tuf,
+    Zephyrus,
+    /// The Flow tablet with its keyboard cover.
+    Tablet,
+    ProArt,
+    Zenbook,
+    Vivobook,
+}
+
 impl Laptop {
     pub fn new(model: &str, cpu: &str) -> Self {
         Self { name: model.to_uppercase(), amd_cpu: cpu.to_uppercase().contains("AMD") }
@@ -46,6 +59,19 @@ impl Laptop {
             _ if self.is(&["FLOW"]) => "ROG Flow",
             _ if self.is(&["ROG"]) => "ROG",
             _ => "Other",
+        }
+    }
+
+    /// The picture that comes closest to this laptop.
+    pub fn look(&self) -> Look {
+        match () {
+            _ if self.tuf() => Look::Tuf,
+            _ if self.proart() => Look::ProArt,
+            _ if self.is(&["ZENBOOK"]) => Look::Zenbook,
+            _ if self.is(&["FLOW Z", "GZ30"]) => Look::Tablet,
+            _ if self.is(&["ZEPHYRUS", "FLOW"]) => Look::Zephyrus,
+            _ if self.is(&["ROG"]) || self.strix() => Look::Strix,
+            _ => Look::Vivobook,
         }
     }
 
@@ -144,6 +170,24 @@ mod tests {
     use super::*;
     fn laptop(model: &str) -> Laptop {
         Laptop::new(model, "AMD Ryzen 7")
+    }
+
+    #[test]
+    fn every_model_gets_a_fitting_picture() {
+        for (model, look) in [
+            ("ROG Strix G16 G614PH", Look::Strix),
+            ("ROG Strix SCAR 18 G834JY", Look::Strix),
+            ("ASUS TUF Gaming A15 FA507NV", Look::Tuf),
+            ("ROG Zephyrus G14 GA402XV", Look::Zephyrus),
+            ("ROG Flow X13 GV302XA", Look::Zephyrus),
+            ("ROG Flow Z13 GZ302EA", Look::Tablet),
+            ("ProArt P16 H7606WV", Look::ProArt),
+            ("ASUS Zenbook 14 UX3405MA", Look::Zenbook),
+            ("VivoBook ASUSLaptop X515EA", Look::Vivobook),
+            ("ASUS ExpertBook B9403CVA", Look::Vivobook),
+        ] {
+            assert_eq!(laptop(model).look(), look, "{model}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # GMatrix
 
-A control centre for ASUS gaming laptops, written in Rust. It follows the layout of Armoury Crate and combines the laptop features of Armoury Crate and G-Helper. It is an independent app, not made or supported by ASUS, and uses its own name and icons. The laptop picture on the Home page is ASUS's product photo and belongs to ASUS, so ask ASUS before publishing it.
+A control centre for ASUS gaming laptops, written in Rust. It follows the layout of Armoury Crate and combines the laptop features of Armoury Crate and G-Helper. It is an independent app, not made or supported by ASUS, and uses its own name and icons. The laptop pictures are our own 3D models, made with `art/laptops.py` in Blender. They follow the shape of each laptop family and contain no ASUS photo, logo or wallpaper.
 
 Download the exe from the Releases page, or build it (see below). It needs ASUS's System Control Interface driver, which ASUS laptops normally have.
 

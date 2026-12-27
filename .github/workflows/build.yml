@@ -1,0 +1,52 @@
+# Tests every upload and builds the exe on GitHub's own machines, so a release can be traced to its source.
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $env:RUST_VERSION --profile minimal && rustup default $env:RUST_VERSION
+      # GitHub's machines have no graphics chip for the skipped test to read.
+      - run: cargo test --locked --no-fail-fast -- --skip other_gpus_can_be_read
+
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $env:RUST_VERSION --profile minimal && rustup default $env:RUST_VERSION
+      - run: cargo build --release --locked --bin gmatrix
+      - name: Check the name and version, and name the file after them
+        id: file
+        run: |
+          $info = (Get-Item target/release/gmatrix.exe).VersionInfo
+          $version = ((cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages | Where-Object name -eq gmatrix).version
+          if ($info.ProductName -ne 'GMatrix') { throw "The product name is '$($info.ProductName)'" }
+          if ($info.ProductVersion -ne $version) { throw "The exe says '$($info.ProductVersion)', Cargo.toml says '$version'" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag $env:GITHUB_REF_NAME is not v$version" }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target/release/gmatrix.exe "out/GMatrix-$version.exe"
+          Get-FileHash "out/GMatrix-$version.exe" | Format-List
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GMatrix-${{ steps.file.outputs.version }}-unsigned
+          path: out/*.exe
+          if-no-files-found: error

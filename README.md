@@ -2,7 +2,7 @@
 
 **A free, open source control centre for ASUS laptops.** Performance modes, fan curves, keyboard lighting, display settings and a game overlay in one small Windows program.
 
-### [Download GMatrix](https://github.com/S4bbir/GMatrix/releases/latest)
+### [Download GMatrix](https://github.com/S4bbir/GMatrix/releases/latest) · [Website](https://s4bbir.github.io/GMatrix/)
 
 One exe of about 9 MB. Nothing to install, no account, no ads, no usage statistics.
 

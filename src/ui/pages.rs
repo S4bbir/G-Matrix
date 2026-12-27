@@ -738,7 +738,7 @@ impl App {
                         self.send(Command::SaveReport(path));
                     }
                 }
-                muted(ui, "An independent app, not made or supported by ASUS.");
+                muted(ui, "An independent app, not made or supported by ASUS. Free software under the GPL-3.0 licence: github.com/S4bbir/GMatrix");
             }
         }
     }

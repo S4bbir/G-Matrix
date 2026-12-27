@@ -54,6 +54,10 @@ GameVisual presets are GMatrix's own color filters, not ASUS's color profiles.
 - `gmatrix.exe --read-only` shows everything and changes nothing.
 - GMatrix asks for administrator rights only for GPU clock offsets, ASUS and NVIDIA services, and counting a game's frames, one task at a time.
 
+## Remove it
+
+GMatrix is a single file and installs nothing. Turn off **Start with Windows** in its settings, start any ASUS services you stopped on the Feature Library page, close GMatrix from the tray, then delete the exe and the folder `%APPDATA%\GMatrix`.
+
 ## Command line
 
 `gmatrix-cli status`, `report`, `json`, `mode NAME`, `charge PERCENT`, `selftest`.
@@ -66,3 +70,23 @@ cargo build --release
 ```
 
 Settings are kept in `%APPDATA%\GMatrix\config.json`. See [docs/FINDINGS.md](docs/FINDINGS.md) for how the laptop is controlled and what has been tested.
+
+Every upload is also tested and built on GitHub by [build.yml](.github/workflows/build.yml).
+
+## Code signing policy
+
+Releases are not signed yet, so Windows shows "Windows protected your PC" when you first open one. The project is preparing to apply to SignPath Foundation. If it is accepted, this will apply to signed releases:
+
+> Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+- Committers and reviewers: [S4bbir](https://github.com/S4bbir)
+- Approvers: [S4bbir](https://github.com/S4bbir)
+- Privacy policy: [PRIVACY.md](PRIVACY.md)
+
+Only exe files built by GitHub from this repository will be signed, and each release is approved by hand.
+
+## Licence
+
+GMatrix is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
+
+The rules for different ASUS models follow [G-Helper](https://github.com/seerge/g-helper) by seerge, which has the same licence. ASUS, ROG, TUF Gaming, ProArt, Zenbook, Vivobook and Armoury Crate are names of ASUSTeK Computer Inc., used here only to say which laptops GMatrix works with.

@@ -14,6 +14,12 @@ One exe of about 9 MB. Nothing to install, no account, no ads, no usage statisti
 | **Overlay for games** | **Display** |
 | ![The overlay with its presets and options](docs/screenshots/overlay.webp) | ![Color presets for games, films and reading](docs/screenshots/display.webp) |
 
+### Your color
+
+![The same page in red, orange, green, blue and purple](docs/screenshots/theme-colors.webp)
+
+Pick one of nine theme colors, or any color of your own, in **Settings > General**. The window and the game overlay follow it. The keyboard keeps its own color.
+
 ## Start
 
 1. Close **G-Helper** and **Armoury Crate**. Two of these apps running together undo each other's settings.

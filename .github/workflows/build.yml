@@ -21,7 +21,8 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install $env:RUST_VERSION --profile minimal && rustup default $env:RUST_VERSION
-      - run: cargo test --locked
+      # GitHub's machines have no graphics chip for the skipped test to read.
+      - run: cargo test --locked --no-fail-fast -- --skip other_gpus_can_be_read
 
   exe:
     runs-on: windows-latest

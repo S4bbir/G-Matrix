@@ -73,6 +73,10 @@ Settings are kept in `%APPDATA%\GMatrix\config.json`. See [docs/FINDINGS.md](doc
 
 Every upload is also tested and built on GitHub by [build.yml](.github/workflows/build.yml).
 
+## Support GMatrix
+
+GMatrix is free. If it helps you, you can [support it on SupportKori](https://www.supportkori.com/s4bbir) with a card, bKash or Nagad.
+
 ## Code signing policy
 
 Releases are not signed yet, so Windows shows "Windows protected your PC" when you first open one. The project is preparing to apply to SignPath Foundation. If it is accepted, this will apply to signed releases:

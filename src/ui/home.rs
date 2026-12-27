@@ -1,6 +1,6 @@
 use super::{App, Page, icons::{self, Icon}, motion, short_model, theme::*, widgets::*};
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
-use gmatrix::{aura::{Lights, is_built_in}, gpu::GpuMode, service::Command, tuning};
+use gmatrix::{aura::{Lights, is_built_in}, gpu::GpuMode, laptop::{Laptop, Look}, service::Command, tuning};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -13,62 +13,52 @@ struct Reading {
     rpm: Option<u32>,
 }
 
-fn laptop(p: &Painter, r: Rect, lit: impl Fn(f32) -> Color32) {
-    let at = |x: f32, y: f32| pos2(r.left() + x * r.width(), r.top() + y * r.height());
-    let line = Stroke::new(2.0, Color32::from_rgb(176, 176, 176));
-    let thin = Stroke::new(1.0, Color32::from_rgb(96, 96, 96));
-    let quad = |a: Pos2, b, c, d| Shape::convex_polygon(vec![a, b, c, d], WELL, line);
-    p.add(quad(at(0.09, 0.0), at(0.91, 0.0), at(0.915, 0.78), at(0.085, 0.78)));
-    let screen = [at(0.108, 0.045), at(0.892, 0.045), at(0.897, 0.735), at(0.103, 0.735)];
-    p.add(Shape::closed_line(screen.to_vec(), thin));
-    p.add(Shape::convex_polygon(vec![at(0.6, 0.045), at(0.892, 0.045), at(0.897, 0.735), at(0.33, 0.735)], Color32::from_rgb(30, 30, 30), Stroke::NONE));
-    p.line_segment([at(0.45, 0.02), at(0.55, 0.02)], thin);
-    p.add(quad(at(0.085, 0.78), at(0.915, 0.78), at(1.0, 0.955), at(0.0, 0.955)));
-    p.add(quad(at(0.0, 0.955), at(1.0, 0.955), at(0.985, 1.0), at(0.015, 1.0)));
-    for row in 0..4 {
-        let y = 0.782 + row as f32 * 0.024;
-        let inset = 0.125 - row as f32 * 0.012;
-        let step = (1.0 - 2.0 * inset) / 16.0;
-        for key in 0..16 {
-            let x = inset + key as f32 * step;
-            p.line_segment([at(x + step * 0.1, y + 0.018), at(x + step * 0.9, y + 0.018)], Stroke::new(2.5, lit((key as f32 + 0.5) / 16.0)));
-        }
-    }
-    p.add(Shape::closed_line(vec![at(0.31, 0.898), at(0.69, 0.898), at(0.705, 0.945), at(0.295, 0.945)], thin));
-}
+/// Top and bottom of a lit part, each with its left and right end there. All are parts of the picture.
+type Lit = [(f32, f32, f32); 2];
 
-/// ASUS's picture of the laptop with its lights off, and a map of where its light falls.
+/// Our own 3D picture of a kind of laptop with its lights off, and a map of where its light falls.
+/// `art/laptops.py` makes both, and `art/pack.py` prints the places of the lights.
 pub struct Photo {
+    look: Look,
     laptop: egui::TextureHandle,
     light: egui::TextureHandle,
+    keys: Lit,
+    bar: Option<Lit>,
 }
 impl Photo {
-    const SIZE: Vec2 = vec2(1319.0, 1080.0);
+    const SIZE: Vec2 = vec2(1000.0, 860.0);
 
-    /// The picture shows the 2025 Strix G16, so other models keep the drawing.
-    fn fits(model: &str) -> bool {
-        model.contains("G614")
-    }
-    fn load(ctx: &egui::Context) -> Option<Self> {
+    fn load(ctx: &egui::Context, look: Look) -> Option<Self> {
+        macro_rules! files {
+            ($name:literal) => {
+                (include_bytes!(concat!("../../assets/laptops/", $name, ".webp")).as_slice(), include_bytes!(concat!("../../assets/laptops/", $name, "-light.webp")).as_slice())
+            };
+        }
+        let ((laptop, light), keys) = match look {
+            Look::Strix => (files!("strix"), [(0.643, 0.176, 0.824), (0.753, 0.130, 0.870)]),
+            Look::Tuf => (files!("tuf"), [(0.665, 0.153, 0.847), (0.770, 0.108, 0.892)]),
+            Look::Zephyrus => (files!("zephyrus"), [(0.678, 0.203, 0.797), (0.788, 0.161, 0.839)]),
+            Look::Tablet => (files!("flow"), [(0.702, 0.148, 0.852), (0.819, 0.095, 0.905)]),
+            Look::ProArt => (files!("proart"), [(0.678, 0.204, 0.796), (0.774, 0.167, 0.833)]),
+            Look::Zenbook => (files!("zenbook"), [(0.674, 0.152, 0.848), (0.789, 0.101, 0.899)]),
+            Look::Vivobook => (files!("vivobook"), [(0.685, 0.153, 0.847), (0.776, 0.114, 0.886)]),
+        };
+        let bar = (look == Look::Strix).then_some([(0.856, 0.0, 1.0), (1.0, 0.0, 1.0)]);
         let read = |bytes: &[u8]| image::load_from_memory(bytes).ok();
-        let laptop = read(include_bytes!("../../assets/laptop.png"))?.into_rgba8();
-        let light = read(include_bytes!("../../assets/laptop-light.png"))?.into_luma8();
+        let (laptop, light) = (read(laptop)?.into_rgba8(), read(light)?.into_luma8());
         let size = |w: u32, h: u32| [w as usize, h as usize];
         // Shown much smaller than it is, which needs mipmaps to stay smooth.
         let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
         let laptop = egui::ColorImage::from_rgba_unmultiplied(size(laptop.width(), laptop.height()), &laptop);
         let light = egui::ColorImage::from_gray(size(light.width(), light.height()), &light);
-        Some(Self { laptop: ctx.load_texture("laptop", laptop, options), light: ctx.load_texture("laptop light", light, options) })
+        Some(Self { look, laptop: ctx.load_texture("laptop", laptop, options), light: ctx.load_texture("laptop light", light, options), keys, bar })
     }
     /// `lit` gives the color at 0 to 1 from the left of the keyboard or the light bar.
     fn draw(&self, p: &Painter, r: Rect, lit: impl Fn(f32) -> Color32) {
         p.image(self.laptop.id(), r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-        // Top and bottom of the lit parts, and their left and right ends there, in pixels of the picture.
-        let keyboard = [(702.0, 238.0, 1084.0), (858.0, 146.0, 1170.0)];
-        let bar = [(872.0, 0.0, 1319.0), (1080.0, 0.0, 1319.0)];
         const COLUMNS: u32 = 48;
         let mut mesh = egui::Mesh::with_texture(self.light.id());
-        for part in [keyboard, bar] {
+        for part in [Some(self.keys), self.bar].into_iter().flatten() {
             let first = mesh.vertices.len() as u32;
             for i in 0..=COLUMNS {
                 // A little wider than the keys, for the glow around them. The light bar ends with the picture.
@@ -76,7 +66,7 @@ impl Photo {
                 let t = egui::lerp(-wider..=1.0 + wider, i as f32 / COLUMNS as f32);
                 let [red, green, blue, _] = lit(t.clamp(0.0, 1.0)).to_array();
                 for (y, left, right) in part {
-                    let uv = vec2(egui::lerp(left..=right, t), y) / Self::SIZE;
+                    let uv = vec2(egui::lerp(left..=right, t), y);
                     // Without alpha the color is added to the picture, as light is.
                     let color = Color32::from_rgba_premultiplied(red, green, blue, 0);
                     mesh.vertices.push(egui::epaint::Vertex { pos: r.min + uv * r.size(), uv: uv.to_pos2(), color });
@@ -181,16 +171,17 @@ impl App {
 
     /// Draws the laptop with the light it has now, as large as fits in `room`.
     pub(super) fn laptop_picture(&mut self, ui: &Ui, room: Rect) {
-        if self.photo.is_none() && Photo::fits(&self.snap.model) {
-            self.photo = Photo::load(ui.ctx());
+        if self.snap.model.is_empty() {
+            return; // Not read yet.
+        }
+        let look = Laptop::new(&self.snap.model, "").look();
+        if self.photo.as_ref().is_none_or(|p| p.look != look) {
+            self.photo = Photo::load(ui.ctx(), look);
         }
         let (zones, level) = self.keyboard_light(ui.ctx());
         if let Some(photo) = &self.photo {
             let k = (room.size() / Photo::SIZE).min_elem().min(400.0 / Photo::SIZE.x);
             photo.draw(ui.painter(), Rect::from_center_size(room.center(), Photo::SIZE * k), |x| zone_color(&zones, x).gamma_multiply(level));
-        } else {
-            let height = (room.height() - 20.0).min(room.width() / 1.42).clamp(60.0, 260.0);
-            laptop(ui.painter(), Rect::from_center_size(room.center(), vec2(height * 1.42, height)), |x| mix(TRACK, zone_color(&zones, x), level * 0.85));
         }
     }
 
@@ -341,4 +332,17 @@ fn quarter(ui: &Ui, r: Rect, name: &str, lines: &[Reading]) {
 /// Lets a page place widgets in a fixed area, without moving what comes after it.
 pub fn within<R>(ui: &mut Ui, r: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
     add(&mut ui.new_child(UiBuilder::new().max_rect(r)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_picture_can_be_read() {
+        for look in [Look::Strix, Look::Tuf, Look::Zephyrus, Look::Tablet, Look::ProArt, Look::Zenbook, Look::Vivobook] {
+            let photo = Photo::load(&egui::Context::default(), look).unwrap();
+            assert_eq!((photo.laptop.resolution_vec2(), photo.light.resolution_vec2()), (Photo::SIZE, Photo::SIZE), "{look:?}");
+        }
+    }
 }

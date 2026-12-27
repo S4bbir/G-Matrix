@@ -51,7 +51,7 @@ From G-Helper's source, not checked on real hardware. The rules are in `src/lapt
 - Fan icons turn in proportion to the real speed, but slower. They and the keyboard preview move only while GMatrix is in front: 13 to 15% of one core then, 3 to 4% behind other windows.
 - The Audio rings read Windows' own level meters. Nothing is recorded, and reading the microphone's meter does not turn the microphone on.
 - Sound boost is Windows' Loudness Equalization, set per device through the same interface as the Sound control panel, without administrator rights. Measured on the laptop speakers: a -45 dB tone came out 15 dB louder, a -25 dB tone stayed the same. Not confirmed on Bluetooth headphones. Windows' list of active effects says "off" even where the boost works, so it is not used.
-- `assets/laptop.png` is ASUS's product picture of the 2025 Strix G16 (G614) with its lights removed, and `assets/laptop-light.png` shows where they were. The picture belongs to ASUS: ask before publishing the app. Other models show a drawing.
+- `assets/laptops` holds our own 3D pictures of seven kinds of laptop, each with a map of where its lights fall. Make them again with `blender -b --factory-startup -P art/laptops.py -- <folder>` and `python art/pack.py <folder>`. The model name decides which one is shown.
 - Game covers come from Steam's picture folder on this PC, and other games show their program's icon. Nothing is downloaded.
 - The preview shows the colors being sent for effects GMatrix draws. For effects the keyboard runs itself, and any effect only pointed at, it is an imitation whose timing is estimated.
 

@@ -110,6 +110,9 @@ pub const KEYS: [(Hotkey, &str, Action); 7] = [
     (Hotkey::FnE, "Fn + E", Action::Nothing),
 ];
 
+/// The usual theme color.
+pub const RED: [u8; 3] = [255, 25, 41];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -168,6 +171,8 @@ pub struct Config {
     pub stopped_services: Vec<String>,
     /// Boot time at which a graphics switch was made that still needs a restart.
     pub gpu_switch_boot: Option<u64>,
+    /// The theme color of the window.
+    pub accent: [u8; 3],
 }
 
 impl Default for Config {
@@ -209,6 +214,7 @@ impl Default for Config {
             lid_before: None,
             stopped_services: Vec::new(),
             gpu_switch_boot: None,
+            accent: RED,
         }
     }
 }
@@ -317,7 +323,7 @@ mod tests {
     #[test]
     fn settings_round_trip() {
         let path = temp("roundtrip");
-        let mut config = Config { charge_limit: Some(80), ..Default::default() };
+        let mut config = Config { charge_limit: Some(80), accent: [1, 2, 3], ..Default::default() };
         config.profiles[2].tuning.cpu = Some([60, 80, 90]);
         config.set_action(Hotkey::FnC, Action::Macro("Hello".into()));
         assert_eq!(config.add_manual(), FIRST_MANUAL + 1);
@@ -325,7 +331,8 @@ mod tests {
         assert_eq!(Config::load(&path).0, config);
         assert_eq!(config.action(Hotkey::NextMode), Action::NextMode);
         fs::write(&path, r#"{"profiles":[]}"#).unwrap();
-        assert_eq!(Config::load(&path).0.profiles, Profile::built_in());
+        let old = Config::load(&path).0;
+        assert_eq!((old.profiles, old.accent), (Profile::built_in(), RED));
         for (old, new) in [(r#"{"light_timeout":60}"#, [0, 60]), (r#"{"light_timeout":60,"light_timeout_battery_only":false}"#, [60, 60])] {
             fs::write(&path, old).unwrap();
             let (config, warning) = Config::load(&path);

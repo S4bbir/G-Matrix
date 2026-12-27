@@ -34,18 +34,18 @@ fn device_card(ui: &mut Ui, r: Rect, name: &str, state: &str, opens: Option<&str
     let response = ui.interact(r, ui.scope_id().with(("device card", name)), sense);
     let hot = if opens.is_some() { super::motion::heat(ui, &response) } else { 0.0 };
     let p = ui.painter();
-    plate(p, r, mix(WELL, CARD, 0.4 + hot * 0.6), Stroke::new(1.0, mix(TRACK, RED, hot)));
+    plate(p, r, mix(WELL, CARD, 0.4 + hot * 0.6), Stroke::new(1.0, mix(TRACK, accent(), hot)));
     let line = r.bottom() - foot;
     p.line_segment([pos2(r.left() + 1.0, line), pos2(r.right() - 1.0, line)], Stroke::new(1.0, TRACK));
     // The red edge grows along the bottom under the pointer.
     let edge = Rect::from_min_size(pos2(r.left(), r.bottom() - 2.0), vec2(r.width() * hot, 2.0));
-    p.rect_filled(edge, 0.0, RED);
+    p.rect_filled(edge, 0.0, accent());
     let middle = line + foot / 2.0;
     let mut room = r.width() - 36.0;
     if let Some(page) = opens {
         let ink = mix(SOFT, TEXT, hot);
         let tip = pos2(r.right() - 18.0 + hot * 3.0, middle);
-        p.add(egui::Shape::line(vec![tip + vec2(-5.0, -5.0), tip, tip + vec2(-5.0, 5.0)], Stroke::new(1.6, mix(SOFT, RED, hot))));
+        p.add(egui::Shape::line(vec![tip + vec2(-5.0, -5.0), tip, tip + vec2(-5.0, 5.0)], Stroke::new(1.6, mix(SOFT, accent(), hot))));
         room -= text(p, pos2(r.right() - 34.0, middle), Align2::RIGHT_CENTER, page, font(12.5), ink).width() + 34.0;
     }
     short(p, pos2(r.left() + 18.0, middle - 11.0), Align2::LEFT_CENTER, name, bold(15.0), TEXT, room);
@@ -167,7 +167,7 @@ fn timeline(ui: &Ui, r: Rect, steps: &[Step], at: Option<f32>) {
     for (i, key) in keys.iter().take(shown).enumerate() {
         let y = plot.top() + (i as f32 + 0.5) * tall;
         short(p, pos2(r.left() + 10.0, y), Align2::LEFT_CENTER, &key_name(*key), font(12.0), SOFT, 78.0);
-        let color = mix(BLUE, RED, i as f32 / (shown.max(2) - 1) as f32);
+        let color = mix(cool(), accent(), i as f32 / (shown.max(2) - 1) as f32);
         for (_, from, to) in held.iter().filter(|h| h.0 == *key) {
             let bar = Rect::from_min_max(pos2(x(*from as f32), y - tall * 0.32), pos2(x(*to as f32).max(x(*from as f32) + 3.0), y + tall * 0.32));
             let on = at.is_some_and(|at| (*from as f32..=*to as f32).contains(&at));
@@ -352,14 +352,14 @@ impl App {
         let hot = super::motion::heat(ui, &response);
         let p = ui.painter();
         if on {
-            across(p, r, Color32::from_rgb(112, 22, 30), WELL);
-            p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, RED);
+            across(p, r, tone(112, 22, 30), WELL);
+            p.rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, accent());
         } else if hot > 0.0 {
             across(p, r, mix(WELL, Color32::from_rgb(54, 54, 54), hot), WELL);
         }
         short(p, r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, name, font(13.0), TEXT, r.width() - 40.0);
         if marked {
-            icons::draw(p, r.right_center() - vec2(14.0, 0.0), 13.0, Icon::Check, RED);
+            icons::draw(p, r.right_center() - vec2(14.0, 0.0), 13.0, Icon::Check, accent());
         }
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
         response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
@@ -397,7 +397,7 @@ impl App {
                 let p = ui.painter();
                 plate(p, r, CARD, Stroke::NONE);
                 p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, LINE));
-                icons::draw(p, r.min + vec2(28.0, 30.0), 24.0, icon, RED);
+                icons::draw(p, r.min + vec2(28.0, 30.0), 24.0, icon, accent());
                 text(p, r.min + vec2(52.0, 30.0), Align2::LEFT_CENTER, title, bold(13.5), TEXT);
                 let words = p.layout(about.into(), font(12.5), MUTED, width - 36.0);
                 p.galley(r.min + vec2(18.0, 54.0), words, MUTED);
@@ -460,7 +460,7 @@ impl App {
                 None => format!("{presses} {}, {:.1} seconds", if presses == 1 { "press" } else { "presses" }, length as f32 / 1000.0),
             };
             let top = side.top() + 38.0;
-            text(ui.painter(), pos2(side.left(), top + 8.0), Align2::LEFT_CENTER, about, font(12.5), if at.is_some() { RED } else { MUTED });
+            text(ui.painter(), pos2(side.left(), top + 8.0), Align2::LEFT_CENTER, about, font(12.5), if at.is_some() { accent() } else { MUTED });
             let chart = Rect::from_min_size(pos2(side.left(), top + 22.0), vec2(side.width() - 12.0, 128.0));
             timeline(ui, chart, &edit.steps, at.filter(|at| *at >= 0.0));
 
@@ -480,7 +480,7 @@ impl App {
                         p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, TRACK));
                         text(p, r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, i + 1, font(12.0), MUTED);
                         key_cap(p, Rect::from_min_size(pos2(r.left() + 190.0, r.top() + 5.0), vec2(110.0, 24.0)), &key_name(step.input), step.down);
-                        let (icon, word, ink) = if step.down { (Icon::Down, "Press", RED) } else { (Icon::Up, "Release", MUTED) };
+                        let (icon, word, ink) = if step.down { (Icon::Down, "Press", accent()) } else { (Icon::Up, "Release", MUTED) };
                         icons::draw(p, pos2(r.left() + 338.0, r.center().y), 14.0, icon, ink);
                         text(p, pos2(r.left() + 353.0, r.center().y), Align2::LEFT_CENTER, word, font(12.5), SOFT);
                         let wait = Rect::from_min_size(pos2(r.left() + 50.0, r.top() + 5.0), vec2(110.0, 26.0));
@@ -585,14 +585,14 @@ impl App {
         match self.covers.get(&game.launch) {
             Some((picture, true)) => cut_picture(p, cover, picture, 1.0 + hot * 0.06, Color32::WHITE),
             other => {
-                cut_fill(p, cover, Color32::from_rgb(58, 18, 23), Color32::from_rgb(22, 18, 19));
+                cut_fill(p, cover, tone(58, 18, 23), tone(22, 18, 19));
                 if let Some((icon, _)) = other {
                     let size = 88.0 * (1.0 + hot * 0.06);
                     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     p.image(icon.id(), Rect::from_center_size(cover.center(), vec2(size, size)), whole, Color32::WHITE);
                 } else {
                     let initial: String = game.name.chars().take(1).flat_map(char::to_uppercase).collect();
-                    text(p, cover.center(), Align2::CENTER_CENTER, initial, wide(56.0), RED);
+                    text(p, cover.center(), Align2::CENTER_CENTER, initial, wide(56.0), accent());
                 }
             }
         }
@@ -600,18 +600,18 @@ impl App {
         down(p, cover.with_min_y(cover.bottom() - 60.0), Color32::TRANSPARENT, Color32::from_black_alpha(210));
         text(p, cover.left_bottom() + vec2(10.0, -13.0), Align2::LEFT_CENTER, store(&game.launch), font(11.5), SOFT);
         if game.has_profile() {
-            icons::draw(p, cover.right_bottom() + vec2(-16.0, -14.0), 15.0, Icon::Profiles, RED);
+            icons::draw(p, cover.right_bottom() + vec2(-16.0, -14.0), 15.0, Icon::Profiles, accent());
         }
         if running {
             let tag = Rect::from_min_size(cover.min + vec2(0.0, 12.0), vec2(74.0, 20.0));
-            p.rect_filled(tag, 0.0, RED);
-            text(p, tag.center(), Align2::CENTER_CENTER, "Running", bold(12.0), TEXT);
+            p.rect_filled(tag, 0.0, accent());
+            text(p, tag.center(), Align2::CENTER_CENTER, "Running", bold(12.0), on_accent());
         }
         short(p, pos2(r.left() + 12.0, cover.bottom() + 20.0), Align2::LEFT_CENTER, &game.name, bold(13.0), TEXT, r.width() - 24.0);
         p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, LINE));
         if hot > 0.0 {
             let half = vec2(r.width() / 2.0 * hot, 0.0);
-            p.line_segment([r.center_bottom() - half, r.center_bottom() + half], Stroke::new(2.5, RED));
+            p.line_segment([r.center_bottom() - half, r.center_bottom() + half], Stroke::new(2.5, accent()));
         }
         let button = |x: f32| Rect::from_min_size(pos2(x, r.bottom() - 42.0), vec2(73.0, 28.0));
         if main_button_at(ui, button(r.left() + 12.0), "Play").clicked() {
@@ -710,6 +710,36 @@ impl App {
         }
     }
 
+    fn theme_color(&mut self, ui: &mut Ui) {
+        section(ui, "Theme color");
+        let before = self.accent.map_or(self.snap.config.accent, |a| a.0);
+        let mut color = before;
+        row(ui, "Color of the window", "For marks, buttons and charts. The keyboard keeps its own color.", 350.0, |ui| {
+            // Drawn from the right, so the list runs backwards.
+            ui.spacing_mut().interact_size = vec2(44.0, 24.0);
+            ui.color_edit_button_srgb(&mut color).on_hover_text("Choose your own color");
+            ui.label("Own");
+            ui.add_space(6.0);
+            for (name, one) in ACCENTS.iter().rev() {
+                let [r, g, b] = *one;
+                if swatch(ui, name, Color32::from_rgb(r, g, b), before == *one) {
+                    color = *one;
+                }
+            }
+        });
+        // Shown at once, and saved when the mouse is released.
+        if color != before {
+            self.accent = Some((color, None));
+        }
+        if let Some((color, sent @ None)) = &mut self.accent {
+            if !ui.input(|i| i.pointer.any_down()) {
+                *sent = Some(Instant::now());
+                let command = Command::SetAccent(*color);
+                self.send(command);
+            }
+        }
+    }
+
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         tabs(ui, &[(0, "General"), (1, "Update Center"), (2, "About")], &mut self.settings_tab, 170.0);
         let c = &self.snap.config;
@@ -726,6 +756,8 @@ impl App {
                         self.send(command);
                     }
                 }
+                ui.add_space(12.0);
+                self.theme_color(ui);
             }
             1 => self.update_center(ui),
             _ => {

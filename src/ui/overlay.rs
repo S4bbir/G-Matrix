@@ -177,7 +177,7 @@ pub fn paint(p: &Painter, at: Pos2, s: &Settings, r: &Readings) -> Vec2 {
     let size = vec2(x - gap + PAD.x * scale - at.x, HEIGHT * scale);
     let all = Rect::from_min_size(at, size);
     p.set(back[0], Shape::rect_filled(all, 0.0, BACK.gamma_multiply(solid)));
-    p.set(back[1], Shape::rect_filled(Rect::from_min_size(at, vec2(2.5 * scale, size.y)), 0.0, RED.gamma_multiply(solid.max(0.35))));
+    p.set(back[1], Shape::rect_filled(Rect::from_min_size(at, vec2(2.5 * scale, size.y)), 0.0, accent().gamma_multiply(solid.max(0.35))));
     size
 }
 
@@ -217,7 +217,7 @@ impl eframe::App for Overlay {
         let (settings, readings, reachable) = with(&self.0, |s| (s.settings.clone(), s.readings.clone(), s.reachable));
         let size = paint(ui.painter(), Pos2::ZERO, &settings, &readings);
         if reachable {
-            ui.painter().rect_stroke(Rect::from_min_size(Pos2::ZERO, size), 0.0, Stroke::new(1.5, RED), StrokeKind::Inside);
+            ui.painter().rect_stroke(Rect::from_min_size(Pos2::ZERO, size), 0.0, Stroke::new(1.5, accent()), StrokeKind::Inside);
         }
         ui.allocate_exact_size(size, Sense::hover());
         if (ui.ctx().content_rect().size() - size).abs().max_elem() > 0.6 {
@@ -260,17 +260,21 @@ fn read(sensors: &mut Sensors, driver: Option<&Fitted<Driver>>, r: &mut Readings
 fn keep_reading(shared: Shared, ctx: egui::Context, link: Option<Link>) {
     let (mut sensors, driver) = (Sensors::default(), Fitted::open().ok());
     let path = Settings::path();
-    let changed = || std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let (mut seen, mut library) = (changed(), Config::load(&Config::path()).0.games);
+    let changed = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let (mut seen, mut seen_config, mut library) = (changed(&path), None, vec![]);
     let mut readings = Readings::default();
     for tick in 0u32.. {
-        if changed() != seen {
-            seen = changed();
+        if changed(&path) != seen {
+            seen = changed(&path);
             with(&shared, |s| s.settings = Settings::load(&path));
         }
         let settings = with(&shared, |s| s.settings.clone());
-        if tick % 60 == 59 {
-            library = Config::load(&Config::path()).0.games;
+        let now = changed(&Config::path());
+        if now != seen_config {
+            seen_config = now;
+            let config = Config::load(&Config::path()).0;
+            library = config.games;
+            theme::set_accent(&ctx, config.accent);
         }
         let front = Front::now();
         let shown = !settings.only_games || front.as_ref().is_some_and(|f| f.is_game(&library)) || with(&shared, |s| s.reachable);

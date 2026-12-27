@@ -71,7 +71,7 @@ fn preset_card(ui: &mut Ui, r: Rect, preset: Preset, on: bool, usual: &Settings,
     let response = ui.interact(r, ui.scope_id().with(("preset", preset.name())), Sense::click());
     let (lit, hot) = (ease(ui.ctx(), response.id.with("on"), on), heat(ui, &response));
     let p = ui.painter().with_clip_rect(r.expand(1.0).intersect(ui.clip_rect()));
-    plate(&p, r, mix(mix(CARD, Color32::from_rgb(38, 38, 38), hot), Color32::from_rgb(40, 20, 23), lit), Stroke::new(1.0, mix(mix(LINE, SOFT, hot * 0.6), RED, lit)));
+    plate(&p, r, mix(mix(CARD, Color32::from_rgb(38, 38, 38), hot), tone(40, 20, 23), lit), Stroke::new(1.0, mix(mix(LINE, SOFT, hot * 0.6), accent(), lit)));
     let picture = Rect::from_min_max(r.min + vec2(10.0, 10.0), pos2(r.right() - 22.0, r.top() + 40.0));
     let small = Settings { blocks: Blocks { battery: Show::Never, ..preset.blocks() }, size: 30, transparency: 0, ..usual.clone() };
     overlay::paint(&p, picture.min + vec2(0.0, 6.0), &small, readings);
@@ -94,9 +94,9 @@ fn block_tile(ui: &mut Ui, r: Rect, icon: Icon, name: &str, value: &str, on: boo
     let p = ui.painter();
     p.rect(r, 0.0, mix(WELL, mix(CARD, Color32::from_rgb(42, 42, 42), hot), 0.35 + 0.65 * lit.max(hot)), Stroke::new(1.0, mix(TRACK, SOFT, hot * 0.6)), StrokeKind::Inside);
     if lit > 0.0 {
-        across(p, Rect::from_min_size(r.min, vec2(r.width() * 0.45, r.height())), RED.gamma_multiply(0.16 * lit), RED.gamma_multiply(0.0));
+        across(p, Rect::from_min_size(r.min, vec2(r.width() * 0.45, r.height())), accent().gamma_multiply(0.16 * lit), accent().gamma_multiply(0.0));
         let half = r.height() / 2.0 * lit;
-        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.center().y - half), pos2(r.left() + 3.0, r.center().y + half)), 0.0, RED);
+        p.rect_filled(Rect::from_min_max(pos2(r.left(), r.center().y - half), pos2(r.left() + 3.0, r.center().y + half)), 0.0, accent());
     }
     let ink = mix(MUTED, TEXT, lit.max(hot * 0.6));
     icons::draw_scaled(p, pos2(r.left() + 24.0, r.center().y), 21.0, 1.0 - push * 0.12, icon, ink);
@@ -105,8 +105,8 @@ fn block_tile(ui: &mut Ui, r: Rect, icon: Icon, name: &str, value: &str, on: boo
     short(p, pos2(left, r.center().y + 9.0), Align2::LEFT_CENTER, value, font(11.5), MUTED, width);
     // A light that says whether it is shown.
     let lamp = pos2(r.right() - 13.0, r.center().y);
-    p.circle_stroke(lamp, 4.0, Stroke::new(1.2, mix(LINE, RED, lit)));
-    p.circle_filled(lamp, 2.6 * lit, RED);
+    p.circle_stroke(lamp, 4.0, Stroke::new(1.2, mix(LINE, accent(), lit)));
+    p.circle_filled(lamp, 2.6 * lit, accent());
     control(ui, response, Role::CheckBox, on, name)
 }
 
@@ -206,7 +206,7 @@ impl App {
         card(ui, r);
         let height = r.height() / 3.0;
         let on = ease(ui.ctx(), ui.scope_id().with("overlay on"), self.snap.overlay);
-        across(ui.painter(), Rect::from_min_size(r.min, vec2(r.width() * 0.6, height)), RED.gamma_multiply(0.22 * on), RED.gamma_multiply(0.0));
+        across(ui.painter(), Rect::from_min_size(r.min, vec2(r.width() * 0.6, height)), accent().gamma_multiply(0.22 * on), accent().gamma_multiply(0.0));
         let line = |ui: &Ui, i: usize, icon: Icon, name: &str, about: &str, spare: f32| {
             let part = Rect::from_min_size(r.min + vec2(0.0, height * i as f32), vec2(r.width(), height));
             let p = ui.painter();

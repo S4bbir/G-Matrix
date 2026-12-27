@@ -180,7 +180,7 @@ impl App {
             let count = if app.pids.len() > 1 { format!("{} ({})", app.name, app.pids.len()) } else { app.name.clone() };
             short(p, pos2(r.left() + 12.0, y), Align2::LEFT_CENTER, &count, font(13.0), TEXT, r.width() * 0.45);
             if app.on_gpu {
-                text(p, pos2(r.left() + r.width() * 0.55, y), Align2::LEFT_CENTER, "GPU", font(12.0), RED);
+                text(p, pos2(r.left() + r.width() * 0.55, y), Align2::LEFT_CENTER, "GPU", font(12.0), accent());
             }
             let memory = format!("{:.0} MB", app.memory as f64 / (1 << 20) as f64);
             text(p, pos2(r.right() - 130.0, y), Align2::RIGHT_CENTER, memory, font(12.5), SOFT);
@@ -201,7 +201,7 @@ impl App {
         text(ui.painter(), r.right_top() + vec2(0.0, 10.0), Align2::RIGHT_CENTER, format!("{:.0}%", share * 100.0), font(13.0), SOFT);
         let bar = Rect::from_min_size(r.left_top() + vec2(0.0, 24.0), vec2(r.width(), 5.0));
         ui.painter().rect_filled(bar, 0.0, TRACK);
-        across(ui.painter(), Rect::from_min_size(bar.min, vec2(bar.width() * share, 5.0)), BLUE, RED);
+        across(ui.painter(), Rect::from_min_size(bar.min, vec2(bar.width() * share, 5.0)), cool(), accent());
         ui.horizontal(|ui| {
             if button(ui, "Free up memory").clicked() {
                 self.send(Command::TrimMemory);
@@ -337,7 +337,7 @@ impl App {
                 let (hot, push) = (super::motion::heat(ui, &response), super::motion::press(ui, &response));
                 let chosen = super::motion::ease(ui.ctx(), response.id.with("on"), on);
                 let p = ui.painter();
-                let ink = mix(mix(Color32::from_rgb(176, 176, 176), TEXT, hot), RED, chosen);
+                let ink = mix(mix(Color32::from_rgb(176, 176, 176), TEXT, hot), accent(), chosen);
                 let size = 1.0 + hot * 0.1 + chosen * 0.06 - push * 0.15;
                 icons::draw_scaled(p, r.center_top() + vec2(0.0, 36.0), 42.0, size, effect_icon(effect), ink);
                 short(p, r.center_top() + vec2(0.0, 80.0), Align2::CENTER_CENTER, effect.name(), font(12.0), if on { TEXT } else { SOFT }, 88.0);
@@ -440,7 +440,7 @@ impl App {
                 ];
                 ui.columns(states.len(), |columns| {
                     for (ui, (state, about, on)) in columns.iter_mut().zip(states) {
-                        if check(ui, state, *on, RED) {
+                        if check(ui, state, *on, accent()) {
                             *on = !*on;
                         }
                         muted(ui, about);
@@ -584,7 +584,7 @@ impl App {
             let share = super::motion::glide(ui.ctx(), ui.scope_id().with(("dial", i)), level.percent as f32 / 100.0, 18.0, 0.003);
             dial(p, center, 78.0, share, if level.muted { 0.0 } else { peaks[i] }, !level.muted);
             text(p, center - vec2(0.0, 6.0), Align2::CENTER_CENTER, format!("{}%", level.percent), bold(30.0), if level.muted { MUTED } else { TEXT });
-            let state = if level.muted { ("Muted", RED) } else { ("Volume", MUTED) };
+            let state = if level.muted { ("Muted", accent()) } else { ("Volume", MUTED) };
             text(p, center + vec2(0.0, 20.0), Align2::CENTER_CENTER, state.0, font(12.5), state.1);
             let hint = if i == 0 { "The outer ring shows the sound playing now." } else { "The outer ring moves while an app uses the microphone." };
             text(p, pos2(r.center().x, r.top() + 268.0), Align2::CENTER_CENTER, hint, font(12.0), MUTED);

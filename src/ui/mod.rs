@@ -117,6 +117,8 @@ pub struct App {
     on_top: bool,
     /// Lighting being edited, and when it was sent.
     light: Option<(gmatrix::aura::Lighting, Option<Instant>)>,
+    /// The theme color being chosen, and when it was sent.
+    accent: Option<([u8; 3], Option<Instant>)>,
     limit: Option<u8>,
     /// Which readings the resource monitor draws.
     charts: [bool; 9],
@@ -166,6 +168,7 @@ impl App {
             center: Default::default(),
             on_top: false,
             light: None,
+            accent: None,
             limit: None,
             charts: [false, true, true, false, false, true, false, false, false],
             minutes: 1,
@@ -251,9 +254,9 @@ impl App {
             // The mark slides here from the page that was open before.
             let top = all.top() + motion::glide(ui.ctx(), Id::unique("rail mark"), r.top() - all.top(), 18.0, 0.4);
             let band = Rect::from_min_size(pos2(r.left(), top), r.size());
-            let red = Color32::from_rgb(112, 22, 30);
+            let red = tone(112, 22, 30);
             p.set(mark[0], widgets::shade(band, [red, RAIL, RAIL, red]));
-            p.set(mark[1], egui::Shape::rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 0.0, RED));
+            p.set(mark[1], egui::Shape::rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 0.0, accent()));
         } else if hot > 0.0 {
             widgets::across(p, r, widgets::mix(RAIL, Color32::from_rgb(54, 54, 54), hot), RAIL);
         }
@@ -278,14 +281,14 @@ impl App {
         let lit = motion::ease(ui.ctx(), response.id.with("on"), on);
         let p = ui.painter();
         let r = r.translate(vec2(0.0, push));
-        let fill = widgets::mix(widgets::mix(RAIL, Color32::from_rgb(44, 44, 44), hot), Color32::from_rgb(74, 18, 25), lit);
-        widgets::tag(p, r, fill, Stroke::new(1.0, widgets::mix(widgets::mix(LINE, SOFT, hot), RED, lit)));
+        let fill = widgets::mix(widgets::mix(RAIL, Color32::from_rgb(44, 44, 44), hot), tone(74, 18, 25), lit);
+        widgets::tag(p, r, fill, Stroke::new(1.0, widgets::mix(widgets::mix(LINE, SOFT, hot), accent(), lit)));
         let ink = widgets::mix(SOFT, TEXT, hot.max(lit));
         icons::draw_scaled(p, r.left_center() + vec2(18.0, 0.0), 15.0, 1.0 + hot * 0.1, Icon::Gauge, ink);
         widgets::text(p, r.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, "Monitor", font(12.5), ink);
         let lamp = r.right_center() - vec2(13.0, 0.0);
-        p.circle_filled(lamp, 6.0, RED.gamma_multiply(0.3 * lit));
-        p.circle_filled(lamp, 3.0, widgets::mix(MUTED, RED, lit));
+        p.circle_filled(lamp, 6.0, accent().gamma_multiply(0.3 * lit));
+        p.circle_filled(lamp, 3.0, widgets::mix(MUTED, accent(), lit));
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, "Show readings on screen"));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show live readings on top of games and apps");
         if response.clicked() {
@@ -491,6 +494,12 @@ impl eframe::App for App {
 impl App {
     fn draw(&mut self, ui: &mut egui::Ui) {
         self.snap = self.service.snapshot();
+        if self.accent.is_some_and(|(color, sent)| sent.is_some_and(|t| color == self.snap.config.accent || t.elapsed().as_secs() >= 2)) {
+            self.accent = None;
+        }
+        if self.snap.ready {
+            theme::set_accent(ui.ctx(), self.accent.map_or(self.snap.config.accent, |a| a.0));
+        }
         if self.snap.config.always_on_top != self.on_top {
             self.on_top = self.snap.config.always_on_top;
             let level = if self.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };

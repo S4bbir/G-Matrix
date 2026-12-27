@@ -63,11 +63,11 @@ fn chart(ui: &mut Ui, r: Rect, name: &str, curve: Curve, floor: Option<Curve>, n
                 pos2(x(CURVE_TEMPS[b] as f32), y(0.0)),
                 pos2(x(CURVE_TEMPS[a] as f32), y(0.0)),
             ];
-            p.add(Shape::convex_polygon(shape, Color32::from_rgb(48, 20, 23), Stroke::NONE));
+            p.add(Shape::convex_polygon(shape, tone(48, 20, 23), Stroke::NONE));
         }
     }
     if let Some(t) = now.filter(|t| (25..=110).contains(t)) {
-        p.line_segment([pos2(x(t as f32), plot.top()), pos2(x(t as f32), plot.bottom())], Stroke::new(1.0, RED));
+        p.line_segment([pos2(x(t as f32), plot.top()), pos2(x(t as f32), plot.bottom())], Stroke::new(1.0, accent()));
     }
     // The line glides when another curve is loaded, and follows the mouse at once while dragging.
     let dragging = ui.input(|i| i.pointer.any_down());
@@ -79,7 +79,7 @@ fn chart(ui: &mut Ui, r: Rect, name: &str, curve: Curve, floor: Option<Curve>, n
     for pair in points.windows(2) {
         let mut mesh = egui::Mesh::default();
         for (at, color) in [(pair[0], 70), (pair[1], 70), (pos2(pair[1].x, plot.bottom()), 6), (pos2(pair[0].x, plot.bottom()), 6)] {
-            mesh.colored_vertex(at, RED.gamma_multiply(color as f32 / 255.0));
+            mesh.colored_vertex(at, accent().gamma_multiply(color as f32 / 255.0));
         }
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
@@ -106,7 +106,7 @@ fn chart(ui: &mut Ui, r: Rect, name: &str, curve: Curve, floor: Option<Curve>, n
         }
         let live = response.hovered() || response.has_focus();
         let size = 6.0 + 4.0 * motion::heat(ui, &response);
-        ui.painter().rect_filled(Rect::from_center_size(at, vec2(size, size)), 0.0, if live { RED } else { TEXT });
+        ui.painter().rect_filled(Rect::from_center_size(at, vec2(size, size)), 0.0, if live { accent() } else { TEXT });
         if live {
             text(ui.painter(), at - vec2(0.0, 14.0), Align2::CENTER_CENTER, format!("{}%", curve.0[i]), font(11.0), TEXT);
         }
@@ -173,7 +173,7 @@ impl App {
 
         let (note, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
         let p = ui.painter();
-        p.rect(note, 0.0, Color32::from_rgb(28, 14, 15), Stroke::new(1.0, Color32::from_rgb(120, 22, 30)), StrokeKind::Inside);
+        p.rect(note, 0.0, tone(28, 14, 15), Stroke::new(1.0, tone(120, 22, 30)), StrokeKind::Inside);
         let about = "Apply switches to this mode with these settings. Save keeps them, and uses them at once if this mode is already on.\nAnything you do not change stays at ASUS's own value for the mode this one is based on.";
         let galley = p.layout(about.into(), font(12.5), TEXT, note.width() - 190.0);
         p.galley(pos2(note.left() + 18.0, note.center().y - galley.size().y / 2.0), galley, TEXT);
@@ -234,7 +234,7 @@ impl App {
         }
         let t = &mut edit.tuning;
         let mut own = t.cpu.is_some();
-        if check(ui, "Set my own processor power limits", own, RED) {
+        if check(ui, "Set my own processor power limits", own, accent()) {
             own = !own;
             t.cpu = own.then_some([65, 90, 100]);
             *t = t.made_safe(&limit);
@@ -273,7 +273,7 @@ impl App {
         let own = |ui: &mut Ui, name: &str, value: &mut Option<u8>, range: &std::ops::RangeInclusive<u8>, unit: &str| {
             let mut v = value.unwrap_or(*range.end()) as i32;
             let top = ui.cursor().min;
-            if check(ui, &format!("Set my own {name}"), value.is_some(), RED) {
+            if check(ui, &format!("Set my own {name}"), value.is_some(), accent()) {
                 *value = if value.is_some() { None } else { Some(*range.end()) };
             }
             let shown = value.map_or("ASUS's own".into(), |v| format!("{v} {unit}"));
@@ -334,7 +334,7 @@ impl App {
             let r = Rect::from_min_size(area.min + vec2(i as f32 * (width + GAP), 0.0), vec2(width, area.height()));
             ui.push_id(fan as usize, |ui| within(ui, r, |ui| self.fan_chart(ui, r, fan, edit)));
         }
-        muted(ui, format!("Drag a point to change a curve. The red line is the temperature now. From {GUARD_FROM}\u{b0}C the shaded area is the lowest speed allowed, to guard against overheating."));
+        muted(ui, format!("Drag a point to change a curve. The upright line is the temperature now. From {GUARD_FROM}\u{b0}C the shaded area is the lowest speed allowed, to guard against overheating."));
         ui.add_space(4.0);
     }
 
@@ -347,7 +347,7 @@ impl App {
         fan(ui, pos2(r.left() + 20.0, y), 22.0, name, rpm);
         text(ui.painter(), pos2(r.left() + 37.0, y), Align2::LEFT_CENTER, name, bold(13.5), TEXT);
         let speed = rpm.map_or("No reading".into(), |v| format!("{v} RPM"));
-        text(ui.painter(), pos2(r.left() + 95.0, y), Align2::LEFT_CENTER, speed, font(13.0), RED);
+        text(ui.painter(), pos2(r.left() + 95.0, y), Align2::LEFT_CENTER, speed, font(13.0), accent());
         let own = edit.tuning.curves[which as usize];
         ui.add_enabled_ui(own.is_some(), |ui| {
             if button_at(ui, Rect::from_min_size(pos2(r.right() - 98.0, y - 10.0), vec2(90.0, 20.0)), "Factory curve").clicked() {

@@ -53,11 +53,11 @@ pub fn down(p: &Painter, r: Rect, from: Color32, to: Color32) {
     gradient(p, r, [from, from, to, to]);
 }
 
-/// The dim red light in the lower right corner of every page.
+/// The dim light in the lower right corner of every page.
 pub fn glow(p: &Painter, r: Rect) {
     let (center, radius) = (r.right_bottom() + vec2(20.0, 20.0), 520.0);
     let mut mesh = Mesh::default();
-    mesh.colored_vertex(center, Color32::from_rgb(44, 15, 17));
+    mesh.colored_vertex(center, tone(44, 15, 17));
     for i in 0..=24 {
         let a = std::f32::consts::PI * (1.0 + i as f32 / 48.0);
         mesh.colored_vertex(center + radius * vec2(a.cos(), a.sin()), BACK);
@@ -84,7 +84,7 @@ pub fn tag(p: &Painter, r: Rect, fill: Color32, stroke: Stroke) {
     p.add(Shape::Path(PathShape::convex_polygon(around, fill, stroke)));
 }
 
-/// The striped red mark in front of a section title.
+/// The striped mark in front of a section title.
 pub fn stripes(p: &Painter, at: Pos2, color: Color32) {
     for i in 0..5 {
         let x = at.x + i as f32 * 5.0;
@@ -98,7 +98,7 @@ pub fn section(ui: &mut Ui, name: &str) {
 }
 pub fn section_at(ui: &Ui, at: Pos2, name: &str) {
     let left = at + vec2(0.0, 13.0);
-    stripes(ui.painter(), left, RED);
+    stripes(ui.painter(), left, accent());
     text(ui.painter(), left + vec2(34.0, 0.0), Align2::LEFT_CENTER, name, bold(13.5), TEXT);
 }
 
@@ -130,7 +130,7 @@ pub fn brackets(p: &Painter, r: Rect, len: f32, stroke: Stroke) {
 pub fn button_at(ui: &mut Ui, r: Rect, name: &str) -> Response {
     press_button(ui, r, None, name, false)
 }
-/// The red button for the main action of a page or question.
+/// The colored button for the main action of a page or question.
 pub fn main_button_at(ui: &mut Ui, r: Rect, name: &str) -> Response {
     press_button(ui, r, None, name, true)
 }
@@ -145,7 +145,7 @@ pub fn picture_button(ui: &mut Ui, r: Rect, icon: Icon, name: &str) -> Response 
     let response = ui.interact(r, ui.scope_id().with(("picture", name, r.min.x as i32, r.min.y as i32)), Sense::click());
     let (hot, down_by) = (heat(ui, &response), press(ui, &response));
     let p = ui.painter();
-    p.rect(r, 0.0, DEEP_RED.gamma_multiply(hot), Stroke::new(1.0, RED.gamma_multiply(hot)), StrokeKind::Inside);
+    p.rect(r, 0.0, deep().gamma_multiply(hot), Stroke::new(1.0, accent().gamma_multiply(hot)), StrokeKind::Inside);
     icons::draw_scaled(p, r.center(), 15.0, 1.0 + hot * 0.1 - down_by * 0.15, icon, mix(SOFT, TEXT, hot));
     finish(ui, response, Role::Button, false, name, r).on_hover_text(name)
 }
@@ -156,12 +156,12 @@ fn press_button(ui: &mut Ui, all: Rect, icon: Option<Icon>, name: &str, main: bo
     let r = all.shrink(down_by * 1.2);
     let p = ui.painter();
     let (cold, warm, base) = if main && enabled {
-        (Color32::from_rgb(176, 18, 32), Color32::from_rgb(232, 26, 44), Color32::from_rgb(96, 12, 20))
+        (tone(176, 18, 32), tone(232, 26, 44), tone(96, 12, 20))
     } else {
-        (Color32::from_rgb(48, 48, 48), Color32::from_rgb(92, 26, 32), Color32::from_rgb(20, 20, 20))
+        (Color32::from_rgb(48, 48, 48), tone(92, 26, 32), Color32::from_rgb(20, 20, 20))
     };
     let dark = 1.0 - down_by * 0.3;
-    down(p, r, mix(cold, warm, hot).gamma_multiply(if enabled { dark } else { 0.5 }), mix(base, DEEP_RED, hot * 0.6));
+    down(p, r, mix(cold, warm, hot).gamma_multiply(if enabled { dark } else { 0.5 }), mix(base, deep(), hot * 0.6));
     if hot > 0.02 && hot < 0.98 {
         // A light passes over the button as it lights up.
         let x = egui::lerp(r.left() - 30.0..=r.right() + 10.0, hot);
@@ -169,7 +169,7 @@ fn press_button(ui: &mut Ui, all: Rect, icon: Option<Icon>, name: &str, main: bo
         let band = vec![pos2(x + 12.0, r.top()), pos2(x + 30.0, r.top()), pos2(x + 18.0, r.bottom()), pos2(x, r.bottom())];
         p.with_clip_rect(r.intersect(p.clip_rect())).add(Shape::convex_polygon(band, light, Stroke::NONE));
     }
-    let edge = if !enabled { LINE } else if main { mix(Color32::from_rgb(255, 110, 120), TEXT, hot) } else { mix(SOFT, TEXT, hot) };
+    let edge = if !enabled { LINE } else if main { mix(tone(255, 110, 120), TEXT, hot) } else { mix(SOFT, TEXT, hot) };
     p.rect_stroke(r, 0.0, Stroke::new(1.0, edge.gamma_multiply(0.4)), StrokeKind::Inside);
     // The corner marks grow until they meet.
     let reach = |side: f32| egui::lerp(7.0..=side / 2.0, hot);
@@ -178,7 +178,7 @@ fn press_button(ui: &mut Ui, all: Rect, icon: Option<Icon>, name: &str, main: bo
         p.line_segment([corner, corner + vec2(reach(frame.width()) * dx, 0.0)], stroke);
         p.line_segment([corner, corner + vec2(0.0, reach(frame.height()) * dy)], stroke);
     }
-    let ink = if enabled { TEXT } else { MUTED.gamma_multiply(0.6) };
+    let ink = if !enabled { MUTED.gamma_multiply(0.6) } else if main { on_accent() } else { TEXT };
     let shift = if icon.is_some() { 11.0 } else { 0.0 };
     let words = text(p, r.center() + vec2(shift, 0.0), Align2::CENTER_CENTER, name, font(13.0), ink);
     if let Some(icon) = icon {
@@ -189,6 +189,17 @@ fn press_button(ui: &mut Ui, all: Rect, icon: Option<Icon>, name: &str, main: bo
 fn button_space(ui: &mut Ui, name: &str, extra: f32) -> Rect {
     let width = ui.painter().layout_no_wrap(name.into(), font(13.0), TEXT).size().x + 34.0 + extra;
     ui.allocate_exact_size(vec2(width.max(92.0), 28.0), Sense::hover()).0
+}
+/// A small shape filled with a color to choose.
+pub fn swatch(ui: &mut Ui, name: &str, color: Color32, on: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    let (hot, push) = (heat(ui, &response), press(ui, &response));
+    let on_now = ease(ui.ctx(), response.id.with("on"), on);
+    let p = ui.painter();
+    let edge = mix(mix(TRACK, SOFT, hot), TEXT, on_now);
+    tag(p, r, WELL, Stroke::new(1.0 + 0.5 * on_now, edge));
+    tag(p, r.shrink(4.0 - hot + push), color, Stroke::NONE);
+    finish(ui, response.on_hover_text(name), Role::RadioButton, on, name, r).clicked()
 }
 pub fn button(ui: &mut Ui, name: &str) -> Response {
     let r = button_space(ui, name, 0.0);
@@ -208,7 +219,7 @@ pub fn toggle_at(ui: &mut Ui, right_center: Pos2, name: &str, on: bool) -> bool 
     let ink = if ui.is_enabled() { TEXT } else { MUTED };
     p.rect(r, 0.0, mix(WELL, ink, t), Stroke::new(1.0, ink), StrokeKind::Inside);
     if hot > 0.0 {
-        p.rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.0, RED.gamma_multiply(hot * 0.8)), StrokeKind::Outside);
+        p.rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.0, accent().gamma_multiply(hot * 0.8)), StrokeKind::Outside);
     }
     let knob = egui::lerp(r.left() + 2.0..=r.right() - 15.0, t);
     p.rect_filled(Rect::from_min_size(pos2(knob, r.top() + 2.0), vec2(13.0, 12.0)), 0.0, mix(ink, WELL, t));
@@ -243,7 +254,7 @@ pub fn toggle_row(ui: &mut Ui, name: &str, about: &str, on: bool) -> bool {
     row(ui, name, about, 44.0, |ui| toggle_at(ui, ui.max_rect().right_center(), name, on))
 }
 
-/// A slider with a red to white bar and a pointed handle. Works with the arrow keys too.
+/// A slider with a bar from the theme color to white and a pointed handle. Works with the arrow keys too.
 pub fn slider(ui: &mut Ui, name: &str, value: &mut i32, range: RangeInclusive<i32>, step: i32, show: impl Fn(i32) -> String) -> Response {
     slide(ui, name, value, range, step, show, false, true)
 }
@@ -302,14 +313,14 @@ fn slide(ui: &mut Ui, name: &str, value: &mut i32, range: RangeInclusive<i32>, s
     p.rect_filled(bar, 0.0, TRACK);
     if enabled {
         let middle = bar.left() + (x - bar.left()) * 0.55;
-        across(p, Rect::from_min_max(bar.min, pos2(middle, bar.bottom())), Color32::from_rgb(130, 14, 22), RED);
-        across(p, Rect::from_min_max(pos2(middle, bar.top()), pos2(x, bar.bottom())), RED, TEXT);
+        across(p, Rect::from_min_max(bar.min, pos2(middle, bar.bottom())), tone(130, 14, 22), accent());
+        across(p, Rect::from_min_max(pos2(middle, bar.top()), pos2(x, bar.bottom())), accent(), TEXT);
     }
     let t = bar.center().y;
     let w = 4.0 + hot * 1.2;
     let handle = vec![pos2(x, t - 1.0 - hot), pos2(x + w, t + 3.0), pos2(x + w, t + 11.0 + hot), pos2(x - w, t + 11.0 + hot), pos2(x - w, t + 3.0)];
     if hot > 0.0 {
-        p.circle_filled(pos2(x, t + 5.0), 13.0 * hot, RED.gamma_multiply(0.22 * hot));
+        p.circle_filled(pos2(x, t + 5.0), 13.0 * hot, accent().gamma_multiply(0.22 * hot));
     }
     p.add(Shape::convex_polygon(handle, if enabled { TEXT } else { MUTED }, Stroke::NONE));
     if response.has_focus() {
@@ -320,7 +331,7 @@ fn slide(ui: &mut Ui, name: &str, value: &mut i32, range: RangeInclusive<i32>, s
     response
 }
 
-/// Tabs with a red glow under the open one.
+/// Tabs with a glow under the open one.
 pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, items: &[(T, &str)], open: &mut T, max: f32) {
     // Longer names get wider tabs when space is short.
     let texts: Vec<f32> = items.iter().map(|(_, n)| ui.painter().layout_no_wrap((*n).into(), bold(13.0), TEXT).size().x).collect();
@@ -343,11 +354,11 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, items: &[(T, &str)], open: &mut T,
             // The mark slides here from the tab that was open before.
             let left = r.left() + glide(ui.ctx(), strip.with("x"), tab.left() - r.left(), 18.0, 0.4);
             let mark = Rect::from_min_size(pos2(left, r.top()), vec2(glide(ui.ctx(), strip.with("w"), width, 18.0, 0.4), 34.0));
-            let clear = DEEP_RED.gamma_multiply(0.0);
-            p.set(slots[0], shade(mark, [clear, clear, DEEP_RED, DEEP_RED]));
-            p.set(slots[1], Shape::line_segment([mark.left_bottom(), mark.right_bottom()], Stroke::new(2.5, RED)));
+            let clear = deep().gamma_multiply(0.0);
+            p.set(slots[0], shade(mark, [clear, clear, deep(), deep()]));
+            p.set(slots[1], Shape::line_segment([mark.left_bottom(), mark.right_bottom()], Stroke::new(2.5, accent())));
         } else if hot > 0.0 {
-            down(p, tab, Color32::TRANSPARENT, Color32::from_rgb(58, 34, 36).gamma_multiply(hot));
+            down(p, tab, Color32::TRANSPARENT, tone(58, 34, 36).gamma_multiply(hot));
         }
         let color = if selected { TEXT } else { mix(SOFT, TEXT, hot) };
         short(p, tab.center(), Align2::CENTER_CENTER, name, if selected { bold(13.0) } else { font(13.0) }, color, width - 4.0);
@@ -396,21 +407,21 @@ fn tiles_up_to(ui: &mut Ui, items: &[Tile], choice: bool, per_row: usize, widest
         let fill = mix(CARD, Color32::from_rgb(42, 42, 42), hot);
         let rim = LINE.gamma_multiply(hot);
         if choice {
-            plate(p, r, mix(fill, Color32::from_rgb(40, 20, 23), on), Stroke::new(1.0, mix(rim, RED, on)));
+            plate(p, r, mix(fill, tone(40, 20, 23), on), Stroke::new(1.0, mix(rim, accent(), on)));
         } else {
             plate(p, r, fill, Stroke::new(1.0, rim));
-            // The red light rises when the tile is switched on.
-            let glow = Color32::from_rgb(120, 22, 31);
+            // The light rises when the tile is switched on.
+            let glow = tone(120, 22, 31);
             let height = r.height() * 0.5 * on;
             down(p, Rect::from_min_max(pos2(r.left(), r.bottom() - height), r.max), glow.gamma_multiply(0.0), glow.gamma_multiply(0.55 * on));
         }
         p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, LINE));
         if on > 0.0 {
-            // The red line grows from the middle.
+            // The line grows from the middle.
             let half = vec2(r.width() / 2.0 * on, 0.0);
-            p.line_segment([r.center_bottom() - half, r.center_bottom() + half], Stroke::new(2.5, RED));
+            p.line_segment([r.center_bottom() - half, r.center_bottom() + half], Stroke::new(2.5, accent()));
         }
-        let ink = if !enabled { LINE } else if choice { mix(TEXT, RED, on) } else { TEXT };
+        let ink = if !enabled { LINE } else if choice { mix(TEXT, accent(), on) } else { TEXT };
         icons::draw_scaled(p, r.center_top() + vec2(0.0, 48.0), 46.0, 1.0 + hot * 0.09 - push * 0.12, t.icon, ink);
         text(p, r.center_top() + vec2(0.0, 92.0), Align2::CENTER_CENTER, t.name, font(13.5), if enabled { TEXT } else { MUTED });
         centered(p, r.center_top() + vec2(0.0, 107.0), t.about, font(11.5), MUTED, width - 28.0, 3);
@@ -522,7 +533,7 @@ pub fn empty_page(ui: &mut Ui, icon: Icon, title: &str, about: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 190.0), Sense::hover());
     let p = ui.painter();
     panel(p, r);
-    p.circle_filled(r.center_top() + vec2(0.0, 66.0), 46.0, Color32::from_rgb(30, 22, 23));
+    p.circle_filled(r.center_top() + vec2(0.0, 66.0), 46.0, tone(30, 22, 23));
     icons::draw(p, r.center_top() + vec2(0.0, 66.0), 52.0, icon, SOFT);
     text(p, r.center_top() + vec2(0.0, 134.0), Align2::CENTER_CENTER, title, bold(15.0), TEXT);
     centered(p, r.center_top() + vec2(0.0, 147.0), about, font(12.5), MUTED, r.width() - 60.0, 2);
@@ -532,7 +543,7 @@ pub fn empty_page(ui: &mut Ui, icon: Icon, title: &str, about: &str) {
 pub fn key_cap(p: &Painter, r: Rect, name: &str, down: bool) {
     let r = r.translate(vec2(0.0, if down { 1.0 } else { 0.0 }));
     p.rect_filled(r.translate(vec2(0.0, 2.0)), 3.0, Color32::from_rgb(10, 10, 10));
-    p.rect(r, 3.0, if down { DEEP_RED } else { Color32::from_rgb(40, 40, 42) }, Stroke::new(1.0, if down { RED } else { LINE }), StrokeKind::Inside);
+    p.rect(r, 3.0, if down { deep() } else { Color32::from_rgb(40, 40, 42) }, Stroke::new(1.0, if down { accent() } else { LINE }), StrokeKind::Inside);
     short(p, r.center(), Align2::CENTER_CENTER, name, font(12.0), TEXT, r.width() - 8.0);
 }
 
@@ -559,14 +570,14 @@ pub fn dial(p: &Painter, center: Pos2, radius: f32, share: f32, level: f32, lit:
     };
     ring(0.0, 1.0, &|_| TRACK);
     if share > 0.0 {
-        let dark = Color32::from_rgb(130, 14, 22);
-        ring(0.0, share, &|t| if !lit { MUTED } else { mix(mix(dark, RED, (t / share * 1.6).min(1.0)), TEXT, ((t / share - 0.7) / 0.3).max(0.0) * 0.8) });
+        let dark = tone(130, 14, 22);
+        ring(0.0, share, &|t| if !lit { MUTED } else { mix(mix(dark, accent(), (t / share * 1.6).min(1.0)), TEXT, ((t / share - 0.7) / 0.3).max(0.0) * 0.8) });
         p.circle_filled(at(share, radius), 7.0, if lit { TEXT } else { MUTED });
     }
     for i in 0..=40 {
         let t = i as f32 / 40.0;
         let on = level > 0.004 && t <= level;
-        let color = if on { mix(BLUE, RED, t) } else { Color32::from_rgb(44, 44, 44) };
+        let color = if on { mix(cool(), accent(), t) } else { Color32::from_rgb(44, 44, 44) };
         p.line_segment([at(t, radius + 13.0), at(t, radius + 20.0)], Stroke::new(2.0, color));
     }
 }
@@ -583,7 +594,7 @@ pub fn battery(p: &Painter, r: Rect, share: f32, limit: Option<f32>, sweep: Opti
         let t = (i as f32 + 0.5) / count as f32;
         let cell = Rect::from_min_size(pos2(inner.left() + i as f32 * step, inner.top()), vec2(step - 3.0, inner.height()));
         let full = share >= i as f32 / count as f32 + 0.01;
-        let mut color = if !full { Color32::from_rgb(38, 38, 38) } else if share <= 0.2 { WARN } else { mix(BLUE, RED, t) };
+        let mut color = if !full { Color32::from_rgb(38, 38, 38) } else if share <= 0.2 { WARN } else { mix(cool(), accent(), t) };
         if let Some(at) = sweep {
             let near = (1.0 - (at * 1.3 - 0.15 - t).abs() * 6.0).max(0.0);
             color = mix(color, TEXT, near * if full { 0.55 } else { 0.18 });

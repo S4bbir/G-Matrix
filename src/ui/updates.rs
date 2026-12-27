@@ -34,7 +34,7 @@ const GOOD: Color32 = Color32::from_rgb(84, 214, 120);
 
 fn look(status: Status) -> (Color32, &'static str) {
     match status {
-        Status::New => (RED, "Update available"),
+        Status::New => (accent(), "Update available"),
         Status::Updated => (GOOD, "Updated"),
         Status::Unknown => (MUTED, "Can't check the installed version"),
         Status::NotHere => (LINE, "Not for this laptop's parts"),
@@ -65,7 +65,7 @@ fn table(ui: &mut Ui, items: &[&Item]) {
         let (color, about) = look(item.status);
         ui.painter().rect_filled(r, 0.0, if n % 2 == 0 { CARD } else { CARD.gamma_multiply(0.55) });
         if item.status == Status::New {
-            ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, RED);
+            ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, accent());
         }
         cell(ui, r, 0, &item.category, font(12.5), SOFT);
         cell(ui, r, 1, &item.title, bold(12.5), TEXT);
@@ -111,7 +111,7 @@ impl App {
             None => ("Asking ASUS\u{2026}".into(), SOFT),
             Some((Err(_), _)) => ("The check did not work".into(), WARN),
             Some((Ok(u), _)) if u.count() == 0 => ("No new updates".into(), GOOD),
-            Some((Ok(u), _)) => (format!("New updates: {}", u.count()), RED),
+            Some((Ok(u), _)) => (format!("New updates: {}", u.count()), accent()),
         };
         let mut again = false;
         framed(ui, |ui| {

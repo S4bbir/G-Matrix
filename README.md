@@ -1,10 +1,32 @@
 # GMatrix
 
-A control centre for ASUS gaming laptops, written in Rust. It follows the layout of Armoury Crate and combines the laptop features of Armoury Crate and G-Helper. It is an independent app, not made or supported by ASUS, and uses its own name and icons. The laptop pictures are our own 3D models, made with `art/laptops.py` in Blender. They follow the shape of each laptop family and contain no ASUS photo, logo or wallpaper.
+**A free, open source control centre for ASUS laptops.** Performance modes, fan curves, keyboard lighting, display settings and a game overlay in one small Windows program.
 
-Download the exe from the Releases page, or build it (see below). It needs ASUS's System Control Interface driver, which ASUS laptops normally have.
+### [Download GMatrix](https://github.com/S4bbir/GMatrix/releases/latest)
 
-**Close G-Helper and Armoury Crate first.** Two of these apps running together undo each other's settings.
+One exe of about 9 MB. Nothing to install, no account, no ads, no usage statistics.
+
+![The Home page with the laptop, live readings and the operating modes](docs/screenshots/home.webp)
+
+| Fan curves and power | Keyboard lighting |
+|---|---|
+| ![A curve for each fan, power limits and GPU clocks](docs/screenshots/fan-curves.webp) | ![Lighting effects with a live preview of the keyboard](docs/screenshots/lighting.webp) |
+| **Overlay for games** | **Display** |
+| ![The overlay with its presets and options](docs/screenshots/overlay.webp) | ![Color presets for games, films and reading](docs/screenshots/display.webp) |
+
+## Start
+
+1. Close **G-Helper** and **Armoury Crate**. Two of these apps running together undo each other's settings.
+2. Download `GMatrix-<version>.exe` from the [latest release](https://github.com/S4bbir/GMatrix/releases/latest) and open it.
+3. GMatrix is not signed yet, so Windows may show "Windows protected your PC". If you downloaded it from this page, choose **More info > Run anyway**.
+
+It needs Windows and ASUS's System Control Interface driver, which ASUS laptops normally have. To look around without changing anything, run it with `--read-only`.
+
+**Does it work on your laptop?** It was built and tested on a ROG Strix G16 (G614PH). Reports from other models are very welcome, good or bad: [open an issue](https://github.com/S4bbir/GMatrix/issues/new) and add the report from **Settings > About > Compatibility report**. It has no serial number.
+
+## About
+
+GMatrix is written in Rust. It follows the layout of Armoury Crate and combines the laptop features of Armoury Crate and G-Helper. It is an independent app, not made or supported by ASUS, and uses its own name and icons. The laptop pictures are our own 3D models, made with `art/laptops.py` in Blender. They follow the shape of each laptop family and contain no ASUS photo, logo or wallpaper.
 
 ## What it does
 

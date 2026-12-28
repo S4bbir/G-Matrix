@@ -22,6 +22,7 @@ code { background: #26262b; padding: 2px 6px; overflow-wrap: anywhere }
 header, .band, .flood, footer, .hero { padding-inline: max(5vw, 18px, calc((100vw - 1280px) / 2)) }
 header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 28px; height: 68px; background: var(--bg); border-bottom: 1px solid var(--line) }
 .logo { display: flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 700; text-decoration: none; margin-right: auto }
+header .sponsor { margin-right: -14px }
 header nav { display: flex; gap: 26px; font-size: 16px }
 header nav a { text-decoration: none; padding: 10px 0 }
 header nav a:hover { text-decoration: underline; text-decoration-color: var(--a); text-decoration-thickness: 2px }
@@ -30,6 +31,7 @@ header nav a:hover { text-decoration: underline; text-decoration-color: var(--a)
 .btn:hover { filter: brightness(1.14) }
 .btn.small { min-height: 44px; font-size: 17px; padding: 6px 20px }
 .btn.line { background: #2a2a30; color: var(--ink) }
+.heart { flex: none; margin-right: 9px; fill: var(--a) }
 .btn:focus-visible { outline-offset: -5px; outline-color: currentColor }
 
 .hero { position: relative; display: grid; grid-template-columns: 5fr 7fr; gap: 32px; align-items: center; min-height: min(820px, calc(100svh - 68px)); padding-block: 48px; overflow: clip; isolation: isolate }
@@ -97,6 +99,7 @@ ol { margin: 0 0 28px; padding-left: 1.3em }
 ol li { margin-bottom: 18px; padding-left: 8px; color: #cfcfd6 }
 ol li::marker { font: 700 20px var(--title); color: var(--ink) }
 ol b { color: var(--ink) }
+.give { margin-top: 32px; color: #cfcfd6 }
 details { border-top: 1px solid var(--line) }
 details:last-child { border-bottom: 1px solid var(--line) }
 summary { cursor: pointer; padding: 15px 0; font-weight: 600; font-size: 18px }
@@ -130,6 +133,11 @@ footer p { max-width: 62em; margin: 0 }
   .flood ul { gap: 26px 20px }
   #colors { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 0; margin: 0 -4px }
   #colors button { width: 100% }
+  header { gap: 10px }
+  .logo img { flex: none }
+  header .sponsor { margin-right: 0; padding-inline: 14px }
+  .sponsor span { display: none }
+  .sponsor .heart { margin: 0 }
   .actions .btn { width: 100%; justify-content: center }
   #curve text { font-size: 26px }
 }

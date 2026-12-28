@@ -137,6 +137,8 @@ pub struct App {
     message_at: Option<Instant>,
     quitting: bool,
     has_tray: bool,
+    /// Frames until the new window is asked to the front. It is not there before its first frame.
+    raise_in: u8,
     /// Where the next window finds what this one leaves. Not set in tests.
     kept: Option<Arc<Mutex<tray::Kept>>>,
 }
@@ -147,6 +149,7 @@ impl App {
         let last = tray::lock(&kept);
         let mut app = Self::with_service(service, last.start);
         (app.narrow, app.newer, app.center, app.has_tray) = (last.narrow, last.newer.clone(), last.center.clone(), has_tray);
+        app.seen_message = last.seen_message;
         drop(last);
         app.kept = Some(kept);
         app
@@ -189,6 +192,7 @@ impl App {
             message_at: None,
             quitting: false,
             has_tray: false,
+            raise_in: 2,
             kept: None,
         }
     }
@@ -462,6 +466,13 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.raise_in > 0 {
+            self.raise_in -= 1;
+            if self.raise_in == 0 {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+        }
         if self.service.take_open_request() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -473,7 +484,10 @@ impl eframe::App for App {
         if let Some(kept) = &self.kept {
             let mut kept = tray::lock(kept);
             kept.place = ctx.input(|i| tray::Place::follow(kept.place, i.viewport()));
-            (kept.start, kept.narrow, kept.newer, kept.center) = ((self.page, self.tab), self.narrow, self.newer.clone(), self.center.clone());
+            // Which accessory was open is not kept.
+            let page = if self.page == Page::Gear { Page::Devices } else { self.page };
+            kept.seen_message = self.seen_message;
+            (kept.start, kept.narrow, kept.newer, kept.center) = ((page, self.tab), self.narrow, self.newer.clone(), self.center.clone());
             kept.quit = self.quitting || !self.has_tray || !self.snap.config.close_to_tray;
         }
     }

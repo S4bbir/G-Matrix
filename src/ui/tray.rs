@@ -34,6 +34,7 @@ pub struct Kept {
     pub newer: NewVersion,
     pub center: Center,
     pub place: Option<Place>,
+    pub seen_message: u64,
     /// GMatrix ends when the window closes.
     pub quit: bool,
 }
@@ -94,7 +95,8 @@ impl Screen {
 pub fn run(window: ViewportBuilder, read_only: bool, calls: Option<Calls>, hidden: bool, start: (Page, device::Tab)) -> eframe::Result {
     let screen = Screen { open: Arc::default(), thread: unsafe { GetCurrentThreadId() } };
     let (now, newer) = (screen.clone(), NewVersion::default());
-    let service = gmatrix::service::start(read_only, move || now.repaint());
+    // The laptop's ROG key asks for the window through this, so it has to end the wait, too.
+    let service = gmatrix::service::start(read_only, move || now.wake());
     let tray = build(&service, &screen);
     if let Some(calls) = calls {
         let (service, screen) = (service.clone(), screen.clone());
@@ -112,7 +114,7 @@ pub fn run(window: ViewportBuilder, read_only: bool, calls: Option<Calls>, hidde
         let now = screen.clone();
         newer.watch(service.clone(), move || now.repaint());
     }
-    let kept = Arc::new(Mutex::new(Kept { start, narrow: false, newer, center: Center::default(), place: None, quit: false }));
+    let kept = Arc::new(Mutex::new(Kept { start, narrow: false, newer, center: Center::default(), place: None, seen_message: 0, quit: false }));
     let mut hidden = hidden && tray.is_some();
     let result = loop {
         service.set_visible(!hidden);

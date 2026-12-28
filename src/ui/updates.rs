@@ -312,6 +312,9 @@ impl App {
         } else if !install::can_install(&item) {
             lines.push("ASUS offers it only as a file that Windows cannot install. ASUS's site explains how it works.".to_owned());
             format!("{} cannot be installed from here", item.title)
+        } else if item.is_older() {
+            lines.push(format!("You have version {}. ASUS offers the older {}.", item.installed.as_deref().unwrap_or_default(), item.version));
+            format!("Your {} is newer", item.title)
         } else if item.firmware && item.status == Status::Updated {
             lines.push(format!("You have version {}.", item.installed.as_deref().unwrap_or(&item.version)));
             format!("{} is up to date", item.title)

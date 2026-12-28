@@ -54,6 +54,10 @@ impl Item {
     pub fn in_store(&self) -> bool {
         self.version.to_lowercase().contains("store")
     }
+    /// Whether this laptop already has a later version, as after an update from the maker of the part.
+    pub fn is_older(&self) -> bool {
+        matches!((numbers(&self.version), self.installed.as_deref().and_then(numbers)), (Some(offered), Some(here)) if offered < here)
+    }
     /// Opens the page of the app in Windows' own store.
     pub fn store_page(&self) -> Option<String> {
         let id = self.link.split_once("/apps/")?.1.split(['?', '/', '#']).next()?;
@@ -554,6 +558,8 @@ mod tests {
         assert_eq!(compare("1.2.0.0", Some("1.2")), Status::Updated);
         assert_eq!(compare("316", Some("310")), Status::New);
         assert_eq!(compare("0003", None), Status::Unknown);
+        let nvidia = |here: &str| Item::sample("NVIDIA", "32.0.15.9613", Some(here), Status::Updated).is_older();
+        assert!(nvidia("32.0.16.2147") && !nvidia("32.0.15.9613") && !nvidia("Installed"));
         assert_eq!(board("G614PH.316"), Some(("G614PH", "316")));
         assert_eq!(board("a&b=c.316"), None, "nothing strange goes into the address");
     }

@@ -1,6 +1,6 @@
 [package]
 name = "gmatrix"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 description = "GMatrix: a lightweight control centre for ASUS gaming laptops"
 license = "GPL-3.0-only"

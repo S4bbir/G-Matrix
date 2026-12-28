@@ -1,6 +1,6 @@
 //! What ASUS offers for this laptop model, compared with what is installed.
 //!
-//! Only the short model name is sent. Nothing is downloaded or installed: a version opens in the browser.
+//! Only the short model name is sent. `install` gets an update when the user asks for it.
 use crate::{Result, system};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fs, mem, path::Path, ptr};
@@ -32,6 +32,13 @@ pub struct Item {
     pub link: String,
     pub installed: Option<String>,
     pub status: Status,
+    /// As ASUS writes it, like "14.12 MB".
+    pub size: String,
+    pub sha256: String,
+    /// Windows has to restart afterwards.
+    pub restart: bool,
+    /// The BIOS or the program inside a part.
+    pub firmware: bool,
     /// The devices it is for, cut to what all revisions share.
     hardware: HashSet<String>,
 }
@@ -41,11 +48,17 @@ impl Item {
     pub fn sample(title: &str, version: &str, installed: Option<&str>, status: Status) -> Self {
         let (category, date) = ("Sample".into(), "2026/01/02".into());
         let installed = installed.map(str::to_owned);
-        Self { category, title: title.into(), version: version.into(), date, link: String::new(), installed, status, hardware: HashSet::new() }
+        Self { category, title: title.into(), version: version.into(), date, link: String::new(), installed, status, size: "5 MB".into(), sha256: String::new(), restart: true, firmware: title.contains("BIOS"), hardware: HashSet::new() }
     }
     /// Apps in Microsoft's store have no version.
     pub fn in_store(&self) -> bool {
         self.version.to_lowercase().contains("store")
+    }
+    /// Opens the page of the app in Windows' own store.
+    pub fn store_page(&self) -> Option<String> {
+        let id = self.link.split_once("/apps/")?.1.split(['?', '/', '#']).next()?;
+        let plain = id.len() == 12 && id.chars().all(|c| c.is_ascii_alphanumeric());
+        plain.then(|| format!("ms-windows-store://pdp/?ProductId={id}"))
     }
 }
 
@@ -137,6 +150,10 @@ fn read_items(answer: &Value, local: &Local) -> Vec<Item> {
                 link,
                 installed: None,
                 status: Status::Unknown,
+                size: text(&file["FileSize"]),
+                sha256: text(&file["sha256"]),
+                restart: !matches!(file["Reboot"].as_str().map(str::to_owned).unwrap_or_else(|| file["Reboot"].to_string()).as_str(), "0" | "null" | "" | "false"),
+                firmware: false,
                 hardware: hardware.filter_map(|h| h["hardwareid"].as_str()).map(without_revision).collect(),
                 title: title.clone(),
             };
@@ -259,6 +276,10 @@ pub fn check() -> Result<Updates> {
 fn sort(firmware: &Value, drivers: &Value, local: &Local, staged: impl Fn(&[&str]) -> Vec<String>) -> Updates {
     let mut updates = Updates { bios: read_items(firmware, local), drivers: read_items(drivers, local) };
     updates.bios.iter_mut().for_each(|i| local.check_firmware(i));
+    updates.bios.iter_mut().for_each(|i| i.firmware = true);
+    // The same BIOS comes a second time as a file for the menu before Windows starts.
+    let version = updates.bios.iter().find(|i| i.title.starts_with("BIOS") && crate::install::can_install(i)).map(|i| i.version.clone());
+    updates.bios.retain(|i| !i.title.starts_with("BIOS") || crate::install::can_install(i) || version.as_ref() != Some(&i.version));
     updates.drivers.iter_mut().for_each(|i| local.check_driver(i, &staged));
     updates
 }
@@ -296,9 +317,21 @@ pub(crate) struct Answer {
     pub moved_to: String,
 }
 
-/// Gets a file over HTTPS. `who` is the server's name in messages.
+/// Gets a small file over HTTPS. `who` is the server's name in messages.
 pub(crate) fn fetch(who: &str, server: &str, path: &str, follow: bool) -> Result<Answer> {
     const LIMIT: usize = 64 << 20;
+    let mut body = vec![];
+    let moved_to = get(who, server, path, follow, &mut |part, _| {
+        body.extend_from_slice(part);
+        if body.len() > LIMIT { Err(unreachable(who)) } else { Ok(()) }
+    })?;
+    Ok(Answer { body, moved_to })
+}
+
+type Taker<'a> = &'a mut dyn FnMut(&[u8], Option<u64>) -> Result<()>;
+
+/// Hands over a file piece by piece, with its full length if the server tells it.
+pub(crate) fn get(who: &str, server: &str, path: &str, follow: bool, take: Taker) -> Result<String> {
     let failed = || Err(unreachable(who));
     unsafe {
         let session = Handle::new(WinHttpOpen(wide("Mozilla/5.0").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, ptr::null(), ptr::null(), 0), who)?;
@@ -324,23 +357,24 @@ pub(crate) fn fetch(who: &str, server: &str, path: &str, follow: bool) -> Result
             let mut size = mem::size_of_val(&text) as u32;
             let ok = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_LOCATION, ptr::null(), text.as_mut_ptr().cast(), &mut size, ptr::null_mut());
             let moved_to = if ok != 0 { String::from_utf16_lossy(&text[..size as usize / 2]) } else { String::new() };
-            return Ok(Answer { body: vec![], moved_to });
+            return Ok(moved_to);
         }
         if code != 200 {
             return Err(format!("{who} answered with error {code}. Try again later."));
         }
         let length = number(WINHTTP_QUERY_CONTENT_LENGTH);
-        let (mut all, mut part) = (vec![], vec![0u8; 64 << 10]);
+        let (mut done, mut part) = (0, vec![0u8; 64 << 10]);
         loop {
             let mut read = 0;
-            if WinHttpReadData(request.0, part.as_mut_ptr().cast(), part.len() as u32, &mut read) == 0 || all.len() > LIMIT {
+            if WinHttpReadData(request.0, part.as_mut_ptr().cast(), part.len() as u32, &mut read) == 0 {
                 return failed();
             }
             if read == 0 {
                 // A connection that breaks early must not pass for a whole file.
-                return if length.is_some_and(|l| l as usize != all.len()) { failed() } else { Ok(Answer { body: all, moved_to: String::new() }) };
+                return if length.is_some_and(|l| l as u64 != done) { failed() } else { Ok(String::new()) };
             }
-            all.extend_from_slice(&part[..read as usize]);
+            done += read as u64;
+            take(&part[..read as usize], length.map(u64::from))?;
         }
     }
 }

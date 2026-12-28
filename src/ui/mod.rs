@@ -13,6 +13,7 @@ mod pages;
 #[cfg(test)]
 mod tests;
 mod theme;
+pub mod tray;
 mod widgets;
 
 use eframe::egui::{self, Align2, CentralPanel, Color32, Frame, Id, Modal, Panel, Rect, RichText, Sense, Stroke, UiBuilder, ViewportCommand, pos2, vec2};
@@ -23,12 +24,8 @@ use gmatrix::{
     tuning::Profile,
 };
 use icons::Icon;
-use std::time::Instant;
+use std::{sync::{Arc, Mutex}, time::Instant};
 use theme::*;
-use tray_icon::{
-    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -138,40 +135,24 @@ pub struct App {
     question: Option<Question>,
     seen_message: u64,
     message_at: Option<Instant>,
-    /// Frames left until a tray start hides its window.
-    hide_in: u8,
-    off_screen: bool,
     quitting: bool,
-    tray: Option<TrayIcon>,
+    has_tray: bool,
+    /// Where the next window finds what this one leaves. Not set in tests.
+    kept: Option<Arc<Mutex<tray::Kept>>>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, read_only: bool, calls: Option<gmatrix::system::Calls>, start_hidden: bool, start: (Page, device::Tab)) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, service: Handle, kept: Arc<Mutex<tray::Kept>>, has_tray: bool) -> Self {
         theme::install(&cc.egui_ctx);
-        let ctx = cc.egui_ctx.clone();
-        let service = gmatrix::service::start(read_only, move || ctx.request_repaint());
-        let tray = build_tray(&service, &cc.egui_ctx);
-        if let Some(calls) = calls {
-            let (handle, repaint) = (service.clone(), cc.egui_ctx.clone());
-            std::thread::spawn(move || {
-                while let Some(call) = calls.next() {
-                    match call {
-                        gmatrix::system::Call::Open => handle.request_open(),
-                        gmatrix::system::Call::Quit => QUIT.store(true, std::sync::atomic::Ordering::Relaxed),
-                    }
-                    repaint.request_repaint();
-                }
-            });
-        }
-        let watched = (!read_only).then(|| service.clone());
-        let app = Self::with_service(service, tray, start_hidden, start);
-        if let Some(service) = watched {
-            app.newer.watch(service, cc.egui_ctx.clone());
-        }
+        let last = tray::lock(&kept);
+        let mut app = Self::with_service(service, last.start);
+        (app.narrow, app.newer, app.center, app.has_tray) = (last.narrow, last.newer.clone(), last.center.clone(), has_tray);
+        drop(last);
+        app.kept = Some(kept);
         app
     }
 
-    fn with_service(service: Handle, tray: Option<TrayIcon>, start_hidden: bool, (page, tab): (Page, device::Tab)) -> Self {
+    fn with_service(service: Handle, (page, tab): (Page, device::Tab)) -> Self {
         Self {
             service,
             snap: Snapshot::default(),
@@ -206,11 +187,9 @@ impl App {
             question: None,
             seen_message: 0,
             message_at: None,
-            // eframe always shows the window after its first frame, so hiding has to wait for that.
-            hide_in: if start_hidden { 3 } else { 0 },
-            off_screen: start_hidden,
             quitting: false,
-            tray,
+            has_tray: false,
+            kept: None,
         }
     }
 
@@ -482,39 +461,20 @@ impl App {
 }
 
 impl eframe::App for App {
-    // Runs even while the window is hidden in the tray.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if self.hide_in > 0 {
-            self.hide_in -= 1;
-            if self.hide_in == 0 {
-                self.service.set_visible(false);
-                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            }
-            ctx.request_repaint();
-        }
         if self.service.take_open_request() {
-            self.hide_in = 0;
-            self.service.set_visible(true);
-            if std::mem::take(&mut self.off_screen) {
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(120.0, 80.0)));
-            }
-            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
-        if QUIT.load(std::sync::atomic::Ordering::Relaxed) {
+        if tray::QUIT.load(std::sync::atomic::Ordering::Relaxed) {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
-        let closing = ctx.input(|i| i.viewport().close_requested());
-        if closing && !self.quitting && self.snap.config.close_to_tray && self.tray.is_some() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.service.set_visible(false);
-        } else if closing {
-            self.service.send(Command::Quit);
-            // Lets the service close the monitor window first.
-            std::thread::sleep(std::time::Duration::from_millis(600));
+        if let Some(kept) = &self.kept {
+            let mut kept = tray::lock(kept);
+            kept.place = ctx.input(|i| tray::Place::follow(kept.place, i.viewport()));
+            (kept.start, kept.narrow, kept.newer, kept.center) = ((self.page, self.tab), self.narrow, self.newer.clone(), self.center.clone());
+            kept.quit = self.quitting || !self.has_tray || !self.snap.config.close_to_tray;
         }
     }
 
@@ -602,48 +562,4 @@ fn short_model(model: &str) -> String {
     let coded = words.last().is_some_and(|w| w.len() >= 5 && w.chars().any(|c| c.is_ascii_digit()));
     let kept = if coded && words.len() > 2 { &words[..words.len() - 1] } else { &words[..] };
     kept.join(" ").to_uppercase()
-}
-
-static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn build_tray(service: &Handle, ctx: &egui::Context) -> Option<TrayIcon> {
-    let menu = Menu::new();
-    menu.append(&MenuItem::with_id("open", "Open GMatrix", true, None)).ok()?;
-    menu.append(&PredefinedMenuItem::separator()).ok()?;
-    for mode in gmatrix::tuning::Profile::built_in() {
-        menu.append(&MenuItem::with_id(mode.id.to_string(), format!("{} mode", mode.name), true, None)).ok()?;
-    }
-    menu.append(&PredefinedMenuItem::separator()).ok()?;
-    menu.append(&MenuItem::with_id("overlay", "Real-time monitor", true, None)).ok()?;
-    menu.append(&PredefinedMenuItem::separator()).ok()?;
-    menu.append(&MenuItem::with_id("quit", "Quit", true, None)).ok()?;
-
-    let (handle, repaint) = (service.clone(), ctx.clone());
-    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
-        match event.id.0.as_str() {
-            "open" => handle.request_open(),
-            "quit" => QUIT.store(true, std::sync::atomic::Ordering::Relaxed),
-            "overlay" => handle.send(Command::SetOverlay(!handle.snapshot().overlay)),
-            id => {
-                if let Ok(id) = id.parse() {
-                    handle.send(Command::SetMode(id));
-                }
-            }
-        }
-        repaint.request_repaint();
-    })));
-    let (handle, repaint) = (service.clone(), ctx.clone());
-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-            handle.request_open();
-            repaint.request_repaint();
-        }
-    }));
-    TrayIconBuilder::new()
-        .with_tooltip("GMatrix")
-        .with_icon(tray_icon::Icon::from_rgba(crate::icon::rgba(32), 32, 32).ok()?)
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .build()
-        .ok()
 }

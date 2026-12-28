@@ -57,7 +57,7 @@ GMatrix is written in Rust. It follows the layout of Armoury Crate and combines 
 | Display Settings | Nine GameVisual presets, refresh rate, brightness |
 | Feature Library | Stop and restart ASUS's background services |
 | Settings | Theme color: nine ready colors or your own; start with Windows, keep running in the tray; look for new versions of GMatrix once a day and install them if you agree |
-| Update Center | BIOS, firmware and drivers ASUS offers for this model, next to the installed versions. Sends ASUS only the model name, and opens downloads in the browser |
+| Update Center | BIOS, firmware and drivers ASUS offers for this model, next to the installed versions. Click one to install it: GMatrix asks first, downloads it from ASUS, checks its checksum and signature, and starts ASUS's installer. Sends ASUS only the model name |
 
 ## Laptops
 
@@ -75,7 +75,7 @@ If something does not work, open **Settings > About > Compatibility report** on 
 
 - **Ryzen undervolting:** needs an extra kernel driver.
 - **AI noise cancelling, Aura Wallpaper, AI Aura:** part of ASUS's own software.
-- **ASUS content, promotions, user account and installing updates:** ASUS's online services.
+- **ASUS content, promotions and user account:** ASUS's online services.
 - **GPU power (TGP) limit:** this laptop has a setting, but its safe range is unknown.
 - **AniMe Matrix, Slash, XG Mobile, Ally, ScreenPad and mini-LED:** not present on the laptop this was built on, so they could not be made or tested.
 

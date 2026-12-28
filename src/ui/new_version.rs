@@ -24,7 +24,7 @@ pub struct State {
     pub step: Step,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NewVersion {
     pub state: Arc<Mutex<State>>,
     /// When the user last said "Later".
@@ -44,8 +44,14 @@ fn look(state: &Mutex<State>) -> bool {
 }
 
 impl NewVersion {
+    pub fn is_ready(&self) -> bool {
+        with(&self.state, |s| matches!(s.step, Step::Ready))
+    }
+    pub fn is_installing(&self) -> bool {
+        with(&self.state, |s| matches!(s.step, Step::Installing))
+    }
     /// Looks once a day, unless that is turned off in the settings.
-    pub fn watch(&self, service: Handle, ctx: egui::Context) {
+    pub fn watch(&self, service: Handle, repaint: impl Fn() + Send + 'static) {
         let state = self.state.clone();
         std::thread::spawn(move || {
             let mut next = Instant::now();
@@ -58,7 +64,7 @@ impl NewVersion {
                 if snap.ready && snap.config.check_updates {
                     let good = look(&state);
                     next = Instant::now() + if good { DAY } else { Duration::from_secs(1800) };
-                    ctx.request_repaint();
+                    repaint();
                 }
             }
         });

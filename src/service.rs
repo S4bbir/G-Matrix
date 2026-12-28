@@ -1609,6 +1609,10 @@ impl Handle {
         let shared = Arc::new(Mutex::new(snapshot));
         (Self { commands, shared, visible: Arc::default(), open_requested: Arc::default() }, inbox)
     }
+    #[doc(hidden)]
+    pub fn edit(&self, change: impl FnOnce(&mut Snapshot)) {
+        change(&mut self.shared.lock().unwrap_or_else(|e| e.into_inner()));
+    }
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }

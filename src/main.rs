@@ -4,6 +4,7 @@ mod icon;
 mod ui;
 
 use eframe::egui::{IconData, ViewportBuilder};
+use gmatrix::system::Start;
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,16 +19,25 @@ fn main() -> eframe::Result {
     if let Some(old) = args.iter().find_map(|a| a.strip_prefix("--after=")?.parse().ok()) {
         gmatrix::release::take_over(old);
     }
-    if !read_only && !gmatrix::system::claim_single_instance() {
-        rfd::MessageDialog::new()
-            .set_title("GMatrix")
-            .set_description("GMatrix is already running. Look for its icon next to the clock.")
-            .show();
-        return Ok(());
-    }
+    let mut calls = None;
     if !read_only {
+        match gmatrix::system::claim_single_instance(has("--tray")) {
+            Start::First(c) => calls = Some(c),
+            Start::Elsewhere => return Ok(()),
+            Start::NoAnswer => {
+                rfd::MessageDialog::new()
+                    .set_title("GMatrix")
+                    .set_description("Another version of GMatrix is running. Right-click its icon next to the clock, choose Quit, then open this one again.")
+                    .show();
+                return Ok(());
+            }
+        }
         gmatrix::config::Config::adopt_old_folder();
         gmatrix::system::adopt_old_start();
+        // A build made for development must not take the place of the real one.
+        if !cfg!(debug_assertions) {
+            gmatrix::system::follow_this_file();
+        }
     }
     let page = args.iter().find_map(|a| ui::start_page(a.strip_prefix("--page=")?)).unwrap_or(ui::HOME);
     let options = eframe::NativeOptions {
@@ -39,7 +49,7 @@ fn main() -> eframe::Result {
             .with_icon(IconData { rgba: icon::rgba(64), width: 64, height: 64 }),
         ..Default::default()
     };
-    let result = eframe::run_native("GMatrix", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, read_only, has("--tray"), page)))));
+    let result = eframe::run_native("GMatrix", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, read_only, calls, has("--tray"), page)))));
     if let Err(e) = &result {
         // Without this the program would just vanish.
         rfd::MessageDialog::new()

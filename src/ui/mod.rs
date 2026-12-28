@@ -146,11 +146,23 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, read_only: bool, start_hidden: bool, start: (Page, device::Tab)) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, read_only: bool, calls: Option<gmatrix::system::Calls>, start_hidden: bool, start: (Page, device::Tab)) -> Self {
         theme::install(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let service = gmatrix::service::start(read_only, move || ctx.request_repaint());
         let tray = build_tray(&service, &cc.egui_ctx);
+        if let Some(calls) = calls {
+            let (handle, repaint) = (service.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                while let Some(call) = calls.next() {
+                    match call {
+                        gmatrix::system::Call::Open => handle.request_open(),
+                        gmatrix::system::Call::Quit => QUIT.store(true, std::sync::atomic::Ordering::Relaxed),
+                    }
+                    repaint.request_repaint();
+                }
+            });
+        }
         let watched = (!read_only).then(|| service.clone());
         let app = Self::with_service(service, tray, start_hidden, start);
         if let Some(service) = watched {

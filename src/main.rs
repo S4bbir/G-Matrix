@@ -15,6 +15,9 @@ fn main() -> eframe::Result {
         return ui::overlay::run(args.iter().find_map(|a| a.strip_prefix("--fps=")?.parse().ok()));
     }
     let read_only = has("--read-only");
+    if let Some(old) = args.iter().find_map(|a| a.strip_prefix("--after=")?.parse().ok()) {
+        gmatrix::release::take_over(old);
+    }
     if !read_only && !gmatrix::system::claim_single_instance() {
         rfd::MessageDialog::new()
             .set_title("GMatrix")

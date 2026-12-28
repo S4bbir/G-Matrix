@@ -6,6 +6,7 @@ mod manual;
 mod monitor;
 mod updates;
 mod motion;
+mod new_version;
 pub mod overlay;
 mod pages;
 #[cfg(test)]
@@ -114,6 +115,7 @@ pub struct App {
     manual: manual::Editor,
     monitor: monitor::Monitor,
     center: updates::Center,
+    newer: new_version::NewVersion,
     on_top: bool,
     /// Lighting being edited, and when it was sent.
     light: Option<(gmatrix::aura::Lighting, Option<Instant>)>,
@@ -144,7 +146,12 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         let service = gmatrix::service::start(read_only, move || ctx.request_repaint());
         let tray = build_tray(&service, &cc.egui_ctx);
-        Self::with_service(service, tray, start_hidden, start)
+        let watched = (!read_only).then(|| service.clone());
+        let app = Self::with_service(service, tray, start_hidden, start);
+        if let Some(service) = watched {
+            app.newer.watch(service, cc.egui_ctx.clone());
+        }
+        app
     }
 
     fn with_service(service: Handle, tray: Option<TrayIcon>, start_hidden: bool, (page, tab): (Page, device::Tab)) -> Self {
@@ -166,6 +173,7 @@ impl App {
             manual: Default::default(),
             monitor: Default::default(),
             center: Default::default(),
+            newer: Default::default(),
             on_top: false,
             light: None,
             accent: None,
@@ -559,6 +567,7 @@ impl App {
             }));
         });
         self.ask(&ctx);
+        self.offer_new_version(&ctx);
     }
 }
 

@@ -106,6 +106,7 @@ pub enum Command {
     SetRestoreOnStart(bool),
     SetSpecialKeys(bool),
     SetCloseToTray(bool),
+    SetCheckUpdates(bool),
     SetAccent([u8; 3]),
     SetStartWithWindows(bool),
     Key(Hotkey),
@@ -1270,6 +1271,10 @@ impl Service {
             }
             Command::SetCloseToTray(on) => {
                 self.snap.config.close_to_tray = on;
+                self.save().map(|_| None)
+            }
+            Command::SetCheckUpdates(on) => {
+                self.snap.config.check_updates = on;
                 self.save().map(|_| None)
             }
             Command::SetAccent(color) => {

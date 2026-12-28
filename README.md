@@ -55,7 +55,7 @@ GMatrix is written in Rust. It follows the layout of Armoury Crate and combines 
 | Game Library | Finds Steam and Epic games with their covers, or add any program |
 | Display Settings | Nine GameVisual presets, refresh rate, brightness |
 | Feature Library | Stop and restart ASUS's background services |
-| Settings | Theme color: nine ready colors or your own; start with Windows, keep running in the tray |
+| Settings | Theme color: nine ready colors or your own; start with Windows, keep running in the tray; look for new versions of GMatrix once a day and install them if you agree |
 | Update Center | BIOS, firmware and drivers ASUS offers for this model, next to the installed versions. Sends ASUS only the model name, and opens downloads in the browser |
 
 ## Laptops

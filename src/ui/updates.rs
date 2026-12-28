@@ -93,7 +93,7 @@ fn table(ui: &mut Ui, items: &[&Item]) {
 }
 
 /// Tests press every link and must not open a browser.
-fn open(link: &str) {
+pub(super) fn open(link: &str) {
     if !cfg!(test) {
         system::open_link(link);
     }

@@ -21,6 +21,7 @@ pub mod library;
 pub mod overlay;
 pub mod painter;
 pub mod processes;
+pub mod release;
 pub mod sensors;
 pub mod service;
 pub mod spectrum;

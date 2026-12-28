@@ -141,3 +141,16 @@
   setColor(Object.hasOwn(COLORS, saved ?? "") ? saved : "red");
   draw();
 }
+
+// The download buttons name one version, so point them at the newest. If GitHub does not answer,
+// they keep the version in the page, which updates itself.
+fetch("https://api.github.com/repos/S4bbir/GMatrix/releases/latest")
+  .then(answer => answer.ok ? answer.json() : Promise.reject())
+  .then(({ tag_name, assets }) => {
+    const name = `GMatrix-${tag_name.slice(1)}.exe`;
+    if (!/^v\d+\.\d+\.\d+$/.test(tag_name) || !assets.some(asset => asset.name === name)) return;
+    for (const button of document.querySelectorAll("[data-download]")) {
+      button.href = `https://github.com/S4bbir/GMatrix/releases/download/${tag_name}/${name}`;
+    }
+  })
+  .catch(() => {});

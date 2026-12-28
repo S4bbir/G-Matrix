@@ -125,7 +125,7 @@ unsafe impl Send for Device {}
 impl Device {
     pub fn open(info: &Info) -> Result<Self> {
         let handle = open_path(&info.path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
-            .ok_or_else(|| format!("The keyboard could not be opened (Windows error {}).", unsafe { GetLastError() }))?;
+            .ok_or_else(|| format!("The device could not be opened (Windows error {}).", unsafe { GetLastError() }))?;
         Ok(Self { handle, info: info.clone() })
     }
 
@@ -138,7 +138,7 @@ impl Device {
     pub fn set_feature(&self, packet: &[u8]) -> Result<()> {
         let report = Self::padded(packet, self.info.feature_len);
         let ok = unsafe { HidD_SetFeature(self.handle.0, report.as_ptr() as *const c_void, report.len() as u32) };
-        if ok { Ok(()) } else { Err(format!("The keyboard did not accept the change (Windows error {}).", unsafe { GetLastError() })) }
+        if ok { Ok(()) } else { Err(format!("The device did not accept the change (Windows error {}).", unsafe { GetLastError() })) }
     }
 
     pub fn get_feature(&self, report_id: u8) -> Result<Vec<u8>> {
@@ -150,7 +150,7 @@ impl Device {
     /// Sends an output report, the way ASUS's own apps talk to the keyboard.
     pub fn write(&self, packet: &[u8]) -> Result<()> {
         let report = Self::padded(packet, self.info.output_len);
-        let failed = || Err(format!("The keyboard did not accept the change (Windows error {}).", unsafe { GetLastError() }));
+        let failed = || Err(format!("The device did not accept the change (Windows error {}).", unsafe { GetLastError() }));
         unsafe {
             let event = CreateEventW(ptr::null(), 1, 0, ptr::null());
             if event.is_null() {
@@ -192,7 +192,7 @@ impl Device {
             let mut n = 0;
             if ReadFile(self.handle.0, report.as_mut_ptr(), report.len() as u32, ptr::null_mut(), &mut pending) == 0 {
                 if GetLastError() != ERROR_IO_PENDING {
-                    return Err("The keyboard was disconnected.".into());
+                    return Err("The device was disconnected.".into());
                 }
                 if WaitForSingleObject(event.0, ms) != WAIT_OBJECT_0 {
                     CancelIoEx(self.handle.0, &pending);

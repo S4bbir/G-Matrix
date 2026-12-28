@@ -9,6 +9,7 @@ use crate::{
     aura::{self, Effect, Hotkey, Lighting, Lights},
     events,
     firmware_light, fps,
+    gear::{Gear, Hub, Light, Order, What},
     lamps, overlay,
     painter::{Painter, Scene},
     config::{Action, Config, Game},
@@ -74,6 +75,12 @@ pub enum Command {
     BatteryReport,
     SetLidAwake(bool),
     SetLighting(Lighting),
+    /// A setting of a connected mouse, keyboard or headset, by its id.
+    SetGear(String, What, i32),
+    /// The light of one part of it, or of all.
+    SetGearLight(String, Option<usize>, Light),
+    /// Whether it follows the light of the laptop.
+    SyncGear(String, bool),
     /// Seconds when plugged in and on battery; 0 is never.
     SetLightTimeouts([u32; 2]),
     SetExtra(Extra),
@@ -203,6 +210,8 @@ pub struct Snapshot {
     pub extras: Extras,
     /// ASUS USB and built-in devices by name.
     pub devices: Vec<(u16, String)>,
+    /// The connected accessories GMatrix can control.
+    pub gear: Vec<Gear>,
     pub factory: HashMap<(Mode, Fan), Curve>,
     pub rival: Option<&'static str>,
     pub running_game: Option<String>,
@@ -254,6 +263,11 @@ pub struct Service {
     last_slow_read: Option<Instant>,
     devices: Arc<Mutex<Vec<hid::Info>>>,
     looking: Arc<AtomicBool>,
+    /// Talks to mice, keyboards and headsets. Not in read-only mode.
+    hub: Option<Hub>,
+    gear: Arc<Mutex<Vec<Gear>>>,
+    /// What the hub was told last.
+    told: (Lighting, bool),
     /// The keyboard was darkened because nobody is typing.
     dark: bool,
     /// Draws the effects the keyboard cannot do alone.
@@ -337,6 +351,9 @@ impl Service {
             last_slow_read: None,
             devices: Arc::default(),
             looking: Arc::default(),
+            hub: None,
+            gear: Arc::default(),
+            told: (Lighting::default(), true),
             dark: false,
             painter: None,
             offsets: (0, 0),
@@ -427,6 +444,8 @@ impl Service {
             self.slow_read(visible);
         }
         self.read_devices();
+        self.tell_hub(visible);
+        self.snap.gear = self.gear.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.snap.overlay = self.overlay.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
         self.snap.counting = match &self.frames {
             Some(link) if link.running() => Counting::On,
@@ -499,20 +518,75 @@ impl Service {
     }
 
     /// Asks for ASUS devices on another thread: USB devices can take long to answer.
-    fn look_for_devices(&self) {
+    fn look_for_devices(&mut self) {
         if self.looking.swap(true, Ordering::Relaxed) {
             return;
         }
         let (found, looking) = (self.devices.clone(), self.looking.clone());
         let ask = !self.snap.read_only && !cfg!(test);
+        if ask && self.hub.is_none() {
+            self.start_hub();
+        }
+        let hub = self.hub.clone();
         thread::spawn(move || {
             let devices = hid::asus_devices();
             if ask && aura::is_lit(&devices) {
                 aura::ask_for_parts();
             }
+            if let Some(hub) = hub {
+                hub.send(Order::Devices(devices.clone()));
+            }
             *found.lock().unwrap_or_else(|e| e.into_inner()) = devices;
             looking.store(false, Ordering::Relaxed);
         });
+    }
+
+    fn start_hub(&mut self) {
+        let (list, late) = (self.gear.clone(), self.late.clone());
+        let publish = move |gear| *list.lock().unwrap_or_else(|e| e.into_inner()) = gear;
+        let complain = move |text| *late.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+        let config = &self.snap.config;
+        self.told.0 = config.lighting;
+        self.hub = Some(Hub::start(config.gear.clone(), config.lighting, publish, complain));
+    }
+    /// Synced accessories follow every change of the laptop's light.
+    fn tell_hub(&mut self, visible: bool) {
+        let Some(hub) = &self.hub else { return };
+        if self.told.0 != self.snap.config.lighting {
+            hub.send(Order::Follow(self.snap.config.lighting));
+        }
+        if self.told.1 != visible {
+            hub.send(Order::Watched(visible));
+        }
+        self.told = (self.snap.config.lighting, visible);
+    }
+    /// Shows a change at once, saves it and passes it on.
+    fn change_gear(&mut self, id: &str, order: Order) -> Result<()> {
+        self.writable()?;
+        let list = self.gear.clone();
+        let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
+        let gear = list.iter_mut().find(|g| g.id == id).ok_or("That device is not connected any more.")?;
+        let saved = self.snap.config.gear.entry(gear.model.clone()).or_default();
+        match &order {
+            Order::Set(_, what, value) => {
+                if !gear.change(*what, *value) {
+                    return Err(format!("{} has no such setting.", gear.name));
+                }
+                saved.keep(*what, *value);
+            }
+            Order::Light(_, zone, light) => {
+                gear.relight(*zone, *light);
+                saved.light = Some(*light);
+            }
+            Order::Sync(_, on) => saved.synced = *on,
+            _ => {}
+        }
+        self.snap.gear = list.clone();
+        drop(list);
+        if let Some(hub) = &self.hub {
+            hub.send(order);
+        }
+        self.save()
     }
 
     fn set_up_light(laptop: &Laptop, found: firmware_light::Found, devices: &[hid::Info]) -> aura::Setup {
@@ -889,6 +963,7 @@ impl Service {
             Ok(None) => {}
             Err(e) => self.say(e, true),
         }
+        self.tell_hub(self.told.1);
     }
 
     fn run(&mut self, command: Command) -> Result<Option<String>> {
@@ -1075,6 +1150,9 @@ impl Service {
                 self.set_lighting(light)?;
                 self.save().map(|_| None)
             }
+            Command::SetGear(id, what, value) => self.change_gear(&id.clone(), Order::Set(id, what, value)).map(|_| None),
+            Command::SetGearLight(id, zone, light) => self.change_gear(&id.clone(), Order::Light(id, zone, light)).map(|_| None),
+            Command::SyncGear(id, on) => self.change_gear(&id.clone(), Order::Sync(id, on)).map(|_| None),
             Command::SetExtra(extra) => self.set_extra(extra),
             Command::SetLightTimeouts(seconds) => {
                 self.snap.config.light_timeouts = seconds;
@@ -1345,6 +1423,14 @@ impl Service {
         if !s.read_only {
             let answer = aura::describe().map_or_else(|e| e, |a| a.iter().take(24).map(|b| format!("{b:02X} ")).collect());
             out += &format!("Keyboard answer: {answer}\r\n");
+        }
+        out += "\r\nMice, keyboards and headsets GMatrix can control\r\n";
+        for g in &s.gear {
+            let settings = g.settings.iter().map(|s| format!("{:?} {}", s.what, s.value)).collect::<Vec<_>>().join(", ");
+            out += &format!("{} ({}): answers {}, {:?}, light {:?}, {settings}\r\n", g.name, g.model, g.ready, g.charge, g.lights);
+        }
+        if s.gear.is_empty() {
+            out += "none\r\n";
         }
         out += "\r\nLatest problems\r\n";
         out += &if self.problems.is_empty() { "none".into() } else { self.problems.iter().cloned().collect::<Vec<_>>().join("\r\n") };
@@ -1761,6 +1847,24 @@ mod tests {
     }
 
     #[test]
+    fn accessory_settings_are_shown_at_once_and_saved() {
+        use crate::gear::{Form, Setting};
+        let (mut s, _) = service("gear");
+        let rate = Setting { what: What::Rate, value: 3, form: Form::Range { min: 0, max: 3, step: 1, unit: "" } };
+        *s.gear.lock().unwrap() = vec![Gear { id: "a".into(), model: "1AD7".into(), lights: vec![Light::default()], settings: vec![rate], ..Default::default() }];
+        s.handle(Command::SetGear("a".into(), What::Rate, 1));
+        assert_eq!((s.snap.gear[0].get(What::Rate), s.snap.message.error), (Some(1), false));
+        s.handle(Command::SetGearLight("a".into(), None, Light { brightness: 30, ..Default::default() }));
+        s.handle(Command::SyncGear("a".into(), true));
+        let saved = Config::load(&s.config_path).0.gear["1AD7"].clone();
+        assert_eq!((saved.light.unwrap().brightness, saved.synced, saved.values), (30, true, vec![(What::Rate, 1)]));
+        s.handle(Command::SetGear("a".into(), What::LiftOff, 1));
+        assert!(std::mem::take(&mut s.snap.message.error), "it has no such setting");
+        s.handle(Command::SetGear("gone".into(), What::Rate, 1));
+        assert!(s.snap.message.error);
+    }
+
+    #[test]
     fn a_full_charge_happens_once() {
         let (mut s, writes) = service("charge");
         s.handle(Command::SetChargeLimit(5));
@@ -1796,6 +1900,9 @@ mod tests {
             Command::SetWindowsKeyLock(true),
             Command::SetVolume(End::Speaker, Level::default()),
             Command::SetBoost(true),
+            Command::SetGear("a".into(), What::Rate, 1),
+            Command::SetGearLight("a".into(), None, Light::default()),
+            Command::SyncGear("a".into(), true),
             Command::SetExtra(Extra::OptimalBrightness(1)),
             Command::SetExtra(Extra::LinkSavingOff(true)),
             Command::SetExtra(Extra::HibernateAfter(60)),

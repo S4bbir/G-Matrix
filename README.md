@@ -45,6 +45,7 @@ GMatrix is written in Rust. It follows the layout of Armoury Crate and combines 
 | Free up memory | Return unused memory, stop apps |
 | GPU Performance | Ultimate, Standard, Eco, Optimized; stop apps that use the GPU |
 | Lighting / Aura Sync | Static, breathing, strobing, color cycle, rainbow, starry night, music, music pulse, smart (temperature), adaptive color (screen), battery, GPU mode, gradient, four zones, off; when to light, separately for keyboard and light bar; turn off when unused, separately for charger and battery |
+| Devices | ASUS mice, keyboards, headsets, mouse mats: battery, lighting effects and colors, and follow the light of the laptop. Mice also DPI stages, polling rate, lift-off, angle snapping, profiles; headsets equalizer, sidetone, noise reduction; when they turn off |
 | Audio | Speaker and microphone volume and mute, live sound level, sound boost for quiet sound |
 | Power | Charge limit, charge to 100% once, battery report, modes for battery and mains power |
 | Key Assignment | New jobs for the ROG key, microphone key, Fn+F4, F5, C, V and E |
@@ -62,6 +63,12 @@ GMatrix is written in Rust. It follows the layout of Armoury Crate and combines 
 
 Built and tested on a ROG Strix G16 (G614PH). Other ROG, TUF Gaming, Zenbook, Vivobook, ExpertBook and ProArt laptops are supported from G-Helper's public source and tested only against simulated laptops. GMatrix asks the firmware what is there and hides most of what is not: a Zenbook, for example, gets modes, charge limit and backlight level, but usually no fan curves.
 
+## Mice, keyboards and headsets
+
+Plug one in, or its receiver, and open it on the **Devices** page. It shows only what that model has. The models are the ones in G-Helper's public source: mice (Gladius, Keris, Harpe, Chakram, Strix Impact, Pugio, Spatha, TUF M3, M4, M5, ProArt and more), keyboards (Azoth, Falchion, Strix Flare, Strix Scope, Claymore II, TUF K1, K3) and the Delta, Pelta, Cetra, Clavis and Strix Go headsets.
+
+**None of them has been tried with GMatrix on a real device yet**, only on simulated ones. Please [tell what works and what does not](https://github.com/S4bbir/GMatrix/issues). Changing what buttons do and a color for each key are not possible yet.
+
 If something does not work, open **Settings > About > Compatibility report** on that laptop (or run `gmatrix-cli report`) and save the file. It has no serial number.
 
 ## What is left out
@@ -70,7 +77,7 @@ If something does not work, open **Settings > About > Compatibility report** on 
 - **AI noise cancelling, Aura Wallpaper, AI Aura:** part of ASUS's own software.
 - **ASUS content, promotions, user account and installing updates:** ASUS's online services.
 - **GPU power (TGP) limit:** this laptop has a setting, but its safe range is unknown.
-- **AniMe Matrix, Slash, XG Mobile, Ally, ScreenPad, mini-LED, and ASUS mice, keyboards and headsets:** not present on the laptop this was built on, so they could not be made or tested.
+- **AniMe Matrix, Slash, XG Mobile, Ally, ScreenPad and mini-LED:** not present on the laptop this was built on, so they could not be made or tested.
 
 GameVisual presets are GMatrix's own color filters, not ASUS's color profiles.
 
@@ -122,4 +129,4 @@ Only exe files built by GitHub from this repository will be signed, and each rel
 
 GMatrix is free software under the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
 
-The rules for different ASUS models follow [G-Helper](https://github.com/seerge/g-helper) by seerge, which has the same licence. ASUS, ROG, TUF Gaming, ProArt, Zenbook, Vivobook and Armoury Crate are names of ASUSTeK Computer Inc., used here only to say which laptops GMatrix works with.
+The rules for different ASUS models, and how mice, keyboards and headsets are controlled, follow [G-Helper](https://github.com/seerge/g-helper) by seerge, which has the same licence. ASUS, ROG, TUF Gaming, ProArt, Zenbook, Vivobook and Armoury Crate are names of ASUSTeK Computer Inc., used here only to say which laptops GMatrix works with.

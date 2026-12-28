@@ -54,6 +54,7 @@ fn laptop() -> Snapshot {
         hibernate_after: Some(0),
         ..Default::default()
     };
+    s.gear = ["ROG Strix Impact III Wireless", "ROG Keris II Origin (Wired)", "ROG Azoth", "ROG Delta II", "ROG Cetra SpeedNova", "ROG Balteus Qi"].map(gmatrix::gear::example).to_vec();
     s.config.games = vec![Game { name: "Quest".into(), launch: "q".into(), path: "q".into(), ..Default::default() }];
     let step = |down| Step { wait_ms: 5, input: Input::Key(65), down };
     s.config.macros = vec![Macro { name: "Hi".into(), steps: vec![step(true), step(false)] }];
@@ -440,6 +441,7 @@ fn every_page_works_on_other_laptops() {
 #[test]
 fn the_devices_page_shows_the_laptop_and_what_is_connected() {
     let mut s = laptop();
+    s.gear.clear();
     s.devices = vec![(0x19B6, "N-KEY Device".into()), (0x1958, "ROG KERIS mouse".into())];
     let mut w = Window::open(Page::Devices, NONE, s.clone());
     assert_eq!((w.app.parts().0, w.app.parts().1.len()), (true, 1), "the laptop's own keyboard is not a connected device");
@@ -449,4 +451,68 @@ fn the_devices_page_shows_the_laptop_and_what_is_connected() {
     for page in [Page::Devices, Page::Home] {
         Window::open(page, NONE, s.clone());
     }
+}
+
+fn with_gear(name: &str) -> Snapshot {
+    let mut s = laptop();
+    s.gear.retain(|g| g.name == name);
+    s.devices = vec![(0x19B6, "N-KEY Device".into()), (s.gear[0].product, "USB receiver".into())];
+    s
+}
+
+#[test]
+fn a_mouse_can_be_opened_and_set() {
+    use gmatrix::gear::{Glow, What};
+    const NAME: &str = "ROG Strix Impact III Wireless";
+    for page in [Page::Home, Page::Devices] {
+        let mut w = Window::open(page, NONE, with_gear(NAME));
+        assert_eq!(w.app.parts().1.len(), 1, "it is not listed twice");
+        w.click(NAME);
+        assert!(w.app.page == Page::Gear);
+        w.click("Back");
+        assert!(w.app.page == Page::Devices);
+    }
+    let mut w = Window::open(Page::Gear, NONE, with_gear(NAME));
+    w.click("Breathing");
+    assert!(matches!(w.only(), Command::SetGearLight(id, None, light) if id == NAME && light.glow == Glow::Breathing));
+    w.click("Angle snapping");
+    assert!(matches!(w.only(), Command::SetGear(_, What::Snapping, 1)));
+    let at = w.at("DPI stage 1");
+    w.drag(at, at + vec2(2000.0, 0.0));
+    assert!(matches!(w.only(), Command::SetGear(_, What::Dpi(0), 36_000)), "sent once, when the mouse is let go");
+    w.click("Follow this laptop");
+    assert!(matches!(w.only(), Command::SyncGear(_, true)));
+}
+
+#[test]
+fn parts_of_a_mouse_have_their_own_light() {
+    let mut w = Window::open(Page::Gear, NONE, with_gear("ROG Keris II Origin (Wired)"));
+    w.click("Scroll wheel");
+    w.click("Color Cycle");
+    assert!(matches!(w.only(), Command::SetGearLight(_, Some(1), _)));
+}
+
+#[test]
+fn aura_sync_switches_accessories() {
+    let mut s = with_gear("ROG Delta II");
+    let mut w = Window::open(Page::Aura, NONE, s.clone());
+    w.click("ROG Delta II");
+    assert!(matches!(w.only(), Command::SyncGear(id, true) if id == "ROG Delta II"));
+    s.config.gear.entry(s.gear[0].model.clone()).or_default().synced = true;
+    let mut w = Window::open(Page::Aura, NONE, s.clone());
+    w.click("ROG Delta II");
+    assert!(matches!(w.only(), Command::SyncGear(_, false)));
+    let w = Window::open(Page::Gear, NONE, s.clone());
+    assert!(!w.names.iter().any(|(n, _)| n == "Breathing"), "the laptop decides");
+    s.gear[0].ready = false;
+    Window::open(Page::Gear, NONE, s);
+}
+
+#[test]
+fn every_accessory_page_can_be_pressed() {
+    std::thread::scope(|scope| {
+        for gear in laptop().gear {
+            scope.spawn(move || press_everything(Page::Gear, NONE, &with_gear(&gear.name)));
+        }
+    });
 }

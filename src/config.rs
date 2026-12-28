@@ -1,5 +1,6 @@
 //! Saved settings.
 use crate::{
+    gear::Saved,
     Result,
     aura::{Effect, Hotkey, Lighting},
     input::Macro,
@@ -7,7 +8,7 @@ use crate::{
     visual::Visual,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 
 /// An app or game and what GMatrix changes while it runs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -175,6 +176,8 @@ pub struct Config {
     pub accent: [u8; 3],
     /// Look for a new version of GMatrix once a day.
     pub check_updates: bool,
+    /// What was chosen for each mouse, keyboard and headset model.
+    pub gear: BTreeMap<String, Saved>,
 }
 
 impl Default for Config {
@@ -218,6 +221,7 @@ impl Default for Config {
             gpu_switch_boot: None,
             accent: RED,
             check_updates: true,
+            gear: BTreeMap::new(),
         }
     }
 }

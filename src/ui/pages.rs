@@ -239,17 +239,28 @@ impl App {
         let wide = (area.width() - gap * (per_row - 1) as f32) / per_row as f32;
         for row in others.chunks(per_row) {
             let (line, _) = ui.allocate_exact_size(vec2(area.width(), 84.0), Sense::hover());
-            for (i, (product, name)) in row.iter().enumerate() {
+            for (i, part) in row.iter().enumerate() {
                 let r = Rect::from_min_size(line.min + vec2(i as f32 * (wide + gap), 0.0), vec2(wide, 84.0));
-                let name = device_name(name);
-                let response = ui.interact(r, ui.scope_id().with(("device", product)), Sense::hover());
+                let sense = if part.gear.is_some() { Sense::click() } else { Sense::hover() };
+                let response = ui.interact(r, ui.scope_id().with(("device", part.product, &part.gear)), sense);
                 let hot = super::motion::heat(ui, &response);
                 let p = ui.painter();
-                plate(p, r, CARD, Stroke::new(1.0, mix(TRACK, LINE, hot)));
-                icons::draw(p, r.left_center() + vec2(42.0, 0.0), 40.0, device_icon(&name), mix(SOFT, TEXT, hot));
-                short(p, r.left_center() + vec2(78.0, -10.0), Align2::LEFT_CENTER, &name, bold(13.5), TEXT, wide - 96.0);
-                text(p, r.left_center() + vec2(78.0, 11.0), Align2::LEFT_CENTER, "Connected", font(12.0), MUTED);
-                response.on_hover_text(format!("USB device {product:04X}. GMatrix only lists it."));
+                let rim = if part.gear.is_some() { accent() } else { LINE };
+                plate(p, r, CARD, Stroke::new(1.0, mix(TRACK, rim, hot)));
+                icons::draw(p, r.left_center() + vec2(42.0, 0.0), 40.0, part.icon, mix(SOFT, TEXT, hot));
+                short(p, r.left_center() + vec2(78.0, -10.0), Align2::LEFT_CENTER, &part.name, bold(13.5), TEXT, wide - 96.0);
+                short(p, r.left_center() + vec2(78.0, 11.0), Align2::LEFT_CENTER, &part.state, font(12.0), MUTED, wide - 96.0);
+                let Some(id) = &part.gear else {
+                    response.on_hover_text(format!("USB device {:04X}. GMatrix only lists it.", part.product));
+                    continue;
+                };
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &part.name));
+                if response.has_focus() {
+                    ui.painter().rect_stroke(r.expand(2.0), 0.0, Stroke::new(1.5, TEXT), StrokeKind::Outside);
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.open_gear(id);
+                }
             }
             ui.add_space(gap - ui.spacing().item_spacing.y);
         }
@@ -260,12 +271,29 @@ impl App {
             return self.lighting(ui);
         }
         ui.label("Click a device to set its lighting effect.");
-        muted(ui, "GMatrix lights this laptop. Mice, headsets and other keyboards are not supported.");
+        muted(ui, "Switch on a mouse, keyboard or headset to give it the light of this laptop.");
         ui.add_space(10.0);
+        let lit: Vec<_> = self.snap.gear.iter().filter(|g| !g.lights.is_empty()).cloned().collect();
+        let mut items = vec![];
         if self.snap.lights == Lights::None {
             muted(ui, "No keyboard light was found that GMatrix can control.");
-        } else if tiles(ui, &[Tile { icon: Icon::Keyboard, name: "Keyboard and light bar", about: "Set device lighting", on: true }], false, 4).is_some() {
-            self.aura_tab = 1;
+        } else {
+            items.push(Tile { icon: Icon::Keyboard, name: "Keyboard and light bar", about: "Set device lighting", on: true });
+        }
+        let own = items.len();
+        items.extend(lit.iter().map(|g| {
+            let on = self.is_synced(g);
+            Tile { icon: super::gear::icon(g.kind), name: &g.name, about: if on { "Follows this laptop" } else { "Has its own light" }, on }
+        }));
+        let clicked = if items.is_empty() { None } else { tiles(ui, &items, false, 4) };
+        match clicked {
+            Some(i) if i < own => self.aura_tab = 1,
+            Some(i) => self.send(Command::SyncGear(lit[i - own].id.clone(), !items[i].on)),
+            None => {}
+        }
+        if !lit.is_empty() {
+            ui.add_space(10.0);
+            muted(ui, "Effects a device does not have are shown as the nearest one. Effects that follow music, heat or the screen become one color.");
         }
     }
 

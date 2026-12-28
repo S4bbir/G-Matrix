@@ -1,5 +1,6 @@
 //! The GMatrix window.
 mod device;
+mod gear;
 mod home;
 mod icons;
 mod manual;
@@ -37,6 +38,8 @@ pub enum Page {
     /// When the lights may be on.
     Lights,
     Devices,
+    /// The settings of a mouse, keyboard or headset.
+    Gear,
     Aura,
     Scenario,
     Macros,
@@ -48,12 +51,13 @@ pub enum Page {
     Settings,
 }
 impl Page {
-    pub const ALL: [(Page, &'static str); 13] = [
+    pub const ALL: [(Page, &'static str); 14] = [
         (Page::Home, "Home"),
         (Page::System, "System Settings"),
         (Page::Manual, "Edit Manual Mode"),
         (Page::Lights, "General Settings"),
         (Page::Devices, "Devices"),
+        (Page::Gear, "Device Settings"),
         (Page::Aura, "Aura Sync"),
         (Page::Scenario, "Scenario Profiles"),
         (Page::Macros, "Macros"),
@@ -116,6 +120,7 @@ pub struct App {
     monitor: monitor::Monitor,
     center: updates::Center,
     newer: new_version::NewVersion,
+    gear: gear::Shown,
     on_top: bool,
     /// Lighting being edited, and when it was sent.
     light: Option<(gmatrix::aura::Lighting, Option<Instant>)>,
@@ -174,6 +179,7 @@ impl App {
             monitor: Default::default(),
             center: Default::default(),
             newer: Default::default(),
+            gear: Default::default(),
             on_top: false,
             light: None,
             accent: None,
@@ -254,7 +260,9 @@ impl App {
         let all = ui.max_rect();
         let r = Rect::from_min_size(pos2(all.left(), y), vec2(all.width(), 31.5));
         let response = ui.interact(r, Id::unique(("rail", page.title())), Sense::click());
-        let under_home = page == Page::Home && matches!(self.page, Page::System | Page::Manual) || page == self.lights_from.rail() && self.page == Page::Lights;
+        let under_home = page == Page::Home && matches!(self.page, Page::System | Page::Manual)
+            || page == self.lights_from.rail() && self.page == Page::Lights
+            || page == Page::Devices && self.page == Page::Gear;
         let selected = self.page == page || under_home;
         let (hot, push) = (motion::heat(ui, &response), motion::press(ui, &response));
         let p = ui.painter();
@@ -320,7 +328,7 @@ impl App {
     /// The page heading, with a back arrow on inner pages.
     fn heading(&mut self, ui: &mut egui::Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
-        let inner = matches!(self.page, Page::System | Page::Manual | Page::Lights);
+        let inner = matches!(self.page, Page::System | Page::Manual | Page::Lights | Page::Gear);
         let mut x = r.left() + 3.0;
         if inner {
             let back = Rect::from_center_size(pos2(x + 8.0, r.center().y), vec2(26.0, 26.0));
@@ -332,7 +340,11 @@ impl App {
             ui.painter().add(egui::Shape::line(arrow, Stroke::new(1.5, color)));
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back"));
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.page = if self.page == Page::Lights { self.lights_from } else { Page::Home };
+                self.page = match self.page {
+                    Page::Lights => self.lights_from,
+                    Page::Gear => Page::Devices,
+                    _ => Page::Home,
+                };
             }
             x += 32.0;
         }
@@ -554,6 +566,7 @@ impl App {
                         Page::Lights => self.light_settings(ui),
                         Page::Overlay => self.overlay_page(ui),
                         Page::Devices => self.devices(ui),
+                        Page::Gear => self.gear_page(ui),
                         Page::Aura => self.aura(ui),
                         Page::Scenario => self.scenarios(ui),
                         Page::Macros => self.macros(ui),

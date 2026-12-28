@@ -1,10 +1,15 @@
 //! Windows integration: start-up entry, restart, model name and other control apps.
 use crate::Result;
-use std::{ffi::c_void, os::windows::process::CommandExt, process::Command, ptr};
+use std::{ffi::c_void, os::windows::process::CommandExt, process::Command, ptr, time::{Duration, Instant}};
 use sysinfo::System;
 use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-    System::{Registry::*, SystemInformation::GetTickCount64, Threading::CreateMutexW},
+    Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0},
+    System::{
+        Registry::*,
+        SystemInformation::GetTickCount64,
+        Threading::{CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForMultipleObjects},
+    },
+    UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
 };
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -118,11 +123,24 @@ pub fn adopt_old_start() {
     }
 }
 
+fn start_command() -> Result<String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(format!("\"{}\" --tray", exe.display()))
+}
+
+/// Lets Windows start the file that is in use now, after a new version was put beside the old one or the file was moved.
+pub fn follow_this_file() {
+    if let (Some(old), Ok(new)) = (read_user_registry(RUN_KEY, "GMatrix"), start_command())
+        && old != new
+    {
+        let _ = set_start_with_windows(true);
+    }
+}
+
 pub fn set_start_with_windows(on: bool) -> Result<()> {
     let code = unsafe {
         if on {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let value = wide(&format!("\"{}\" --tray", exe.display()));
+            let value = wide(&start_command()?);
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 wide(RUN_KEY).as_ptr(),
@@ -170,18 +188,116 @@ pub fn rival(system: &System) -> Option<&'static str> {
     })
 }
 
-/// Returns false when GMatrix is already running.
-pub fn claim_single_instance() -> bool {
+/// What a running GMatrix is asked by one that was opened after it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Call {
+    Open,
+    Quit,
+}
+pub struct Calls([HANDLE; 2]);
+// Event handles may be used from any thread.
+unsafe impl Send for Calls {}
+
+impl Calls {
+    /// Waits for the next call.
+    pub fn next(&self) -> Option<Call> {
+        match unsafe { WaitForMultipleObjects(2, self.0.as_ptr(), 0, INFINITE) } {
+            WAIT_OBJECT_0 => Some(Call::Open),
+            n if n == WAIT_OBJECT_0 + 1 => Some(Call::Quit),
+            _ => None,
+        }
+    }
+}
+
+pub enum Start {
+    /// No other GMatrix is running.
+    First(Calls),
+    /// The running one shows its window.
+    Elsewhere,
+    /// The running one does not answer, as versions up to 0.2.5.
+    NoAnswer,
+}
+
+/// Lets only one GMatrix run. The running one is asked to show its window, or to make room if it is another version.
+/// With `quiet`, as when Windows starts, the running one is left alone.
+pub fn claim_single_instance(quiet: bool) -> Start {
     // The second name is the one of versions up to 0.1.
-    ["Local\\GMatrix-app", "Local\\G-Matrix-app"].iter().all(|name| unsafe {
-        let handle = CreateMutexW(ptr::null(), 0, wide(name).as_ptr());
-        // The handle is kept open on purpose for as long as the app runs.
-        !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
-    })
+    claim(&["Local\\GMatrix-app", "Local\\G-Matrix-app"], crate::release::VERSION, quiet)
+}
+
+fn claim(names: &[&str], version: &str, quiet: bool) -> Start {
+    let (open, quit) = (format!("{}-open-{version}", names[0]), format!("{}-quit", names[0]));
+    let (began, mut asked) = (Instant::now(), false);
+    loop {
+        if hold(names) {
+            // These stay open for as long as the app runs, and so does what hold() opened.
+            return Start::First(Calls([&open, &quit].map(|name| unsafe { CreateEventW(ptr::null(), 0, 0, wide(name).as_ptr()) })));
+        }
+        if quiet || (!asked && call(&open)) {
+            return Start::Elsewhere;
+        }
+        asked = asked || call(&quit);
+        // Another one that has just been opened needs a moment before it can be called.
+        if began.elapsed() > Duration::from_secs(if asked { 15 } else { 1 }) {
+            return Start::NoAnswer;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn hold(names: &[&str]) -> bool {
+    let mut held = Vec::new();
+    for name in names {
+        let (handle, there) = unsafe { (CreateMutexW(ptr::null(), 0, wide(name).as_ptr()), GetLastError() == ERROR_ALREADY_EXISTS) };
+        if !handle.is_null() {
+            held.push(handle);
+        }
+        if handle.is_null() || there {
+            held.iter().for_each(|h| unsafe { _ = CloseHandle(*h) });
+            return false;
+        }
+    }
+    true
+}
+
+fn call(name: &str) -> bool {
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide(name).as_ptr());
+        if event.is_null() {
+            return false;
+        }
+        // Only the program the user has just opened may pass on the right to come to the front.
+        AllowSetForegroundWindow(ASFW_ANY);
+        let called = SetEvent(event) != 0;
+        CloseHandle(event);
+        called
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{Call, Start, claim};
+
+    #[test]
+    fn a_second_one_calls_the_first() {
+        let name = format!("Local\\GMatrix-test-{}", std::process::id());
+        let names = [name.as_str()];
+        let Start::First(calls) = claim(&names, "1.0.0", false) else { panic!("nothing else runs") };
+        assert!(matches!(claim(&names, "1.0.0", true), Start::Elsewhere));
+        assert!(matches!(claim(&names, "1.0.0", false), Start::Elsewhere));
+        // Only the second call was heard, because Windows starting it is not a wish to see it.
+        assert_eq!(calls.next(), Some(Call::Open));
+
+        let other = format!("{name}-old");
+        let old = [other.as_str()];
+        assert!(super::hold(&old));
+        assert!(matches!(claim(&old, "1.0.0", false), Start::NoAnswer), "versions up to 0.2.5 cannot be called");
+
+        // Another version asks this one to quit. It never does here, so only the call is checked.
+        assert!(super::call(&format!("{name}-quit")));
+        assert_eq!(calls.next(), Some(Call::Quit));
+    }
+
     #[test]
     fn model_names_lose_only_their_repeated_code() {
         for (raw, name) in [

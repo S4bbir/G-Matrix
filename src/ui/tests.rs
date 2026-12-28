@@ -298,6 +298,43 @@ fn the_theme_color_can_be_chosen() {
     }
 }
 
+#[test]
+fn a_new_version_is_offered_and_installed_only_when_asked() {
+    use new_version::Step;
+    let has = |w: &Window, name: &str| w.names.iter().any(|(n, _)| n == name);
+    let mut w = Window::open(Page::Settings, NONE, laptop());
+    assert!(!has(&w, "Update now"));
+    let state = w.app.newer.state.clone();
+    state.lock().unwrap().found = Some(Ok(None));
+    w.frame(vec![]);
+    assert!(!has(&w, "Update now"), "this is the newest");
+    state.lock().unwrap().found = Some(Ok(Some("9.8.7".into())));
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "GMatrix 9.8.7 is available. Update now?") && has(&w, "What's new"));
+    w.click("Later");
+    w.frame(vec![]);
+    assert!(!has(&w, "Update now") && matches!(state.lock().unwrap().step, Step::None));
+    w.click("About");
+    w.click("Check for updates");
+    assert!(state.lock().unwrap().checking);
+    state.lock().unwrap().checking = false;
+    (0..3).for_each(|_| w.frame(vec![]));
+    w.click("Update now");
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(matches!(state.lock().unwrap().step, Step::Installing) && !has(&w, "Later") && !w.app.quitting);
+    state.lock().unwrap().step = Step::Failed("No space.".into());
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "No space.") && has(&w, "Open GitHub"));
+    w.click("Try again");
+    state.lock().unwrap().step = Step::Ready;
+    w.frame(vec![]);
+    assert!(w.app.quitting, "it closes, so that the new one can start");
+    assert!(w.sent().is_empty());
+    let mut w = Window::open(Page::Settings, NONE, laptop());
+    w.click("Look for new versions");
+    assert!(matches!(w.only(), Command::SetCheckUpdates(false)));
+}
+
 /// Presses every control on every page. Skips those that open another program or a file window.
 #[test]
 fn nothing_crashes_when_everything_is_pressed() {

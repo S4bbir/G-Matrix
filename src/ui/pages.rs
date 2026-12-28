@@ -750,6 +750,7 @@ impl App {
                     ("Apply my last settings on start", "Sets the operating mode, charge limit, lighting and GameVisual again.", c.restore_on_start, Command::SetRestoreOnStart(!c.restore_on_start)),
                     ("Keep running when closed", "Scenario profiles and automatic switching need GMatrix to stay open.", c.close_to_tray, Command::SetCloseToTray(!c.close_to_tray)),
                     ("Use the laptop's special keys", "The ROG key, Fn keys and keyboard light keys work through GMatrix.", c.special_keys, Command::SetSpecialKeys(!c.special_keys)),
+                    ("Look for new versions", "Asks GitHub once a day. GMatrix asks you before it downloads anything.", c.check_updates, Command::SetCheckUpdates(!c.check_updates)),
                 ];
                 for (name, about, on, command) in items {
                     if toggle_row(ui, name, about, on) {
@@ -761,7 +762,7 @@ impl App {
             }
             1 => self.update_center(ui),
             _ => {
-                row(ui, "GMatrix", &format!("Version {}", env!("CARGO_PKG_VERSION")), 10.0, |_| {});
+                self.version_row(ui);
                 row(ui, "Settings file", &Config::path().display().to_string(), 10.0, |_| {});
                 let about = "Saves what this laptop supports to a text file, to help fix a feature that does not work. It has no serial number.";
                 if row(ui, "Compatibility report", about, 140.0, |ui| button(ui, "Save\u{2026}").clicked()) {

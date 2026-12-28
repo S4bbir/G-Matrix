@@ -173,6 +173,8 @@ pub struct Config {
     pub gpu_switch_boot: Option<u64>,
     /// The theme color of the window.
     pub accent: [u8; 3],
+    /// Look for a new version of GMatrix once a day.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -215,6 +217,7 @@ impl Default for Config {
             stopped_services: Vec::new(),
             gpu_switch_boot: None,
             accent: RED,
+            check_updates: true,
         }
     }
 }

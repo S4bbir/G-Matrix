@@ -239,9 +239,9 @@ pub fn check() -> Result<Updates> {
     let rog = if system::model().contains("ROG") { "&systemCode=rog" } else { "" };
     let ask = |page: &str, more: &str| -> Result<Value> {
         let path = format!("/support/webapi/product/{page}?website=global&model={model}&cpu={model}{more}{rog}");
-        let answer = read_answer(&get(SERVER, &path)?)?;
+        let answer = read_answer(&fetch("ASUS's server", SERVER, &path, true)?.body)?;
         // ASUS's server sometimes keeps an empty answer. An unknown value makes it look again.
-        if has_items(&answer) { Ok(answer) } else { read_answer(&get(SERVER, &format!("{path}&tag={}", std::process::id() % 90 + 10))?) }
+        if has_items(&answer) { Ok(answer) } else { read_answer(&fetch("ASUS's server", SERVER, &format!("{path}&tag={}", std::process::id() % 90 + 10), true)?.body) }
     };
     let (firmware, drivers, local) = std::thread::scope(|s| {
         let (firmware, drivers) = (s.spawn(|| ask("GetPDBIOS", "")), s.spawn(|| ask("GetPDDrivers", "&osid=52")));
@@ -276,8 +276,8 @@ fn wide(s: &str) -> Vec<u16> {
 
 struct Handle(*mut std::ffi::c_void);
 impl Handle {
-    fn new(raw: *mut std::ffi::c_void) -> Result<Self> {
-        if raw.is_null() { Err("ASUS's server could not be reached. Check the internet connection.".into()) } else { Ok(Self(raw)) }
+    fn new(raw: *mut std::ffi::c_void, who: &str) -> Result<Self> {
+        if raw.is_null() { Err(unreachable(who)) } else { Ok(Self(raw)) }
     }
 }
 impl Drop for Handle {
@@ -286,24 +286,50 @@ impl Drop for Handle {
     }
 }
 
-fn get(server: &str, path: &str) -> Result<Vec<u8>> {
-    const LIMIT: usize = 32 << 20;
-    let failed = || Err("ASUS's server could not be reached. Check the internet connection.".to_owned());
+fn unreachable(who: &str) -> String {
+    format!("{who} could not be reached. Check the internet connection.")
+}
+
+pub(crate) struct Answer {
+    pub body: Vec<u8>,
+    /// Where the server sends visitors instead. Only filled when that is not followed.
+    pub moved_to: String,
+}
+
+/// Gets a file over HTTPS. `who` is the server's name in messages.
+pub(crate) fn fetch(who: &str, server: &str, path: &str, follow: bool) -> Result<Answer> {
+    const LIMIT: usize = 64 << 20;
+    let failed = || Err(unreachable(who));
     unsafe {
-        let session = Handle::new(WinHttpOpen(wide("Mozilla/5.0").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, ptr::null(), ptr::null(), 0))?;
+        let session = Handle::new(WinHttpOpen(wide("Mozilla/5.0").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, ptr::null(), ptr::null(), 0), who)?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 20_000);
-        let connection = Handle::new(WinHttpConnect(session.0, wide(server).as_ptr(), 443, 0))?;
+        let connection = Handle::new(WinHttpConnect(session.0, wide(server).as_ptr(), 443, 0), who)?;
         let (verb, path) = (wide("GET"), wide(path));
-        let request = Handle::new(WinHttpOpenRequest(connection.0, verb.as_ptr(), path.as_ptr(), ptr::null(), ptr::null(), ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let request = Handle::new(WinHttpOpenRequest(connection.0, verb.as_ptr(), path.as_ptr(), ptr::null(), ptr::null(), ptr::null(), WINHTTP_FLAG_SECURE), who)?;
+        if !follow {
+            let off = WINHTTP_DISABLE_REDIRECTS;
+            WinHttpSetOption(request.0, WINHTTP_OPTION_DISABLE_FEATURE, (&raw const off).cast(), 4);
+        }
         if WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0 {
             return failed();
         }
-        let (mut code, mut size) = (0u32, mem::size_of::<u32>() as u32);
-        let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-        WinHttpQueryHeaders(request.0, what, ptr::null(), (&raw mut code).cast(), &mut size, ptr::null_mut());
-        if code != 200 {
-            return Err(format!("ASUS's server answered with error {code}. Try again later."));
+        let number = |what: u32| {
+            let (mut value, mut size) = (0u32, mem::size_of::<u32>() as u32);
+            let ok = WinHttpQueryHeaders(request.0, what | WINHTTP_QUERY_FLAG_NUMBER, ptr::null(), (&raw mut value).cast(), &mut size, ptr::null_mut());
+            (ok != 0).then_some(value)
+        };
+        let code = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
+        if !follow && matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let mut text = [0u16; 1024];
+            let mut size = mem::size_of_val(&text) as u32;
+            let ok = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_LOCATION, ptr::null(), text.as_mut_ptr().cast(), &mut size, ptr::null_mut());
+            let moved_to = if ok != 0 { String::from_utf16_lossy(&text[..size as usize / 2]) } else { String::new() };
+            return Ok(Answer { body: vec![], moved_to });
         }
+        if code != 200 {
+            return Err(format!("{who} answered with error {code}. Try again later."));
+        }
+        let length = number(WINHTTP_QUERY_CONTENT_LENGTH);
         let (mut all, mut part) = (vec![], vec![0u8; 64 << 10]);
         loop {
             let mut read = 0;
@@ -311,7 +337,8 @@ fn get(server: &str, path: &str) -> Result<Vec<u8>> {
                 return failed();
             }
             if read == 0 {
-                return Ok(all);
+                // A connection that breaks early must not pass for a whole file.
+                return if length.is_some_and(|l| l as usize != all.len()) { failed() } else { Ok(Answer { body: all, moved_to: String::new() }) };
             }
             all.extend_from_slice(&part[..read as usize]);
         }

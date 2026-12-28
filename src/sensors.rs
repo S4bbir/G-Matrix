@@ -178,6 +178,11 @@ impl Drop for OtherGpu {
     }
 }
 
+/// NVIDIA's driver reports about 590 W while a laptop's GPU sleeps. No laptop GPU comes near that, so it counts as off.
+fn gpu_watts(milliwatts: u32) -> f32 {
+    if milliwatts > 300_000 { 0.0 } else { milliwatts as f32 / 1000.0 }
+}
+
 /// Idle and total CPU time since the PC started.
 fn cpu_times() -> Option<(u64, u64)> {
     let join = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
@@ -264,7 +269,7 @@ impl Sensors {
             memory_mhz: device.clock_info(Clock::Memory).unwrap_or(0),
             memory_used: memory.as_ref().map_or(0, |m| m.used),
             memory_total: memory.as_ref().map_or(0, |m| m.total),
-            watts: device.power_usage().map_or(0.0, |mw| mw as f32 / 1000.0),
+            watts: device.power_usage().map_or(0.0, gpu_watts),
         })
     }
 
@@ -324,6 +329,11 @@ mod tests {
         let watts = sensors.cpu_watts();
         println!("{watts:?} W");
         assert!(watts.is_none_or(|w| (0.5..300.0).contains(&w)));
+    }
+
+    #[test]
+    fn a_sleeping_gpu_does_not_use_590_watts() {
+        assert_eq!([590_000, 752_000, 1_500, 175_000].map(gpu_watts), [0.0, 0.0, 1.5, 175.0]);
     }
 
     #[test]

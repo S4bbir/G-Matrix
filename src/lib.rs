@@ -11,6 +11,7 @@ pub mod events;
 pub mod fans;
 pub mod firmware_light;
 pub mod fps;
+pub mod gear;
 pub mod gpu;
 pub mod graphics_memory;
 pub mod hid;

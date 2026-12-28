@@ -95,7 +95,7 @@ impl Sound {
     }
 }
 
-fn effect_icon(effect: Effect) -> Icon {
+pub(super) fn effect_icon(effect: Effect) -> Icon {
     match effect {
         Effect::Static => Icon::Fixed,
         Effect::Zones => Icon::Zones,

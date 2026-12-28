@@ -139,13 +139,24 @@ impl App {
             }
             x = place.right() + 16.0;
         }
-        for (_, name) in &others {
+        for part in &others {
             if x + 104.0 > frame.right() {
                 break;
             }
             let c = pos2(x + 52.0, frame.center().y);
-            icons::draw(ui.painter(), c - vec2(0.0, 12.0), 48.0, super::pages::device_icon(name), SOFT);
-            short(ui.painter(), pos2(c.x, frame.bottom() - 15.0), Align2::CENTER_CENTER, &super::pages::device_name(name), font(11.5), SOFT, 100.0);
+            let place = Rect::from_min_max(pos2(x, frame.top() + 6.0), pos2(x + 104.0, frame.bottom() - 4.0));
+            let mut hot = 0.0;
+            if let Some(id) = &part.gear {
+                let response = ui.interact(place, Id::unique(("home gear", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &part.name));
+                hot = motion::heat(ui, &response);
+                if response.clicked() {
+                    self.open_gear(id);
+                }
+            }
+            let ink = mix(SOFT, TEXT, hot);
+            icons::draw(ui.painter(), c - vec2(0.0, 12.0), 48.0, part.icon, ink);
+            short(ui.painter(), pos2(c.x, frame.bottom() - 15.0), Align2::CENTER_CENTER, &part.name, font(11.5), ink, 100.0);
             x += 110.0;
         }
         if others.is_empty() && x + 150.0 < frame.right() {
@@ -155,9 +166,12 @@ impl App {
     }
 
     /// Whether the laptop has a keyboard to show, and the ASUS devices connected to it.
-    pub(super) fn parts(&self) -> (bool, Vec<(u16, String)>) {
-        let (own, others): (Vec<_>, Vec<_>) = self.snap.devices.iter().cloned().partition(|(product, name)| is_built_in(*product, name));
-        (!own.is_empty() || self.snap.lights != Lights::None, others)
+    pub(super) fn parts(&self) -> (bool, Vec<super::gear::Part>) {
+        let (own, others): (Vec<_>, Vec<_>) = self.snap.devices.iter().partition(|(product, name)| is_built_in(*product, name));
+        let known = self.snap.gear.iter().map(super::gear::Part::known);
+        let listed = others.into_iter().filter(|(product, _)| self.snap.gear.iter().all(|g| g.product != *product));
+        let listed = listed.map(|(product, name)| super::gear::Part::listed(*product, name));
+        (!own.is_empty() || self.snap.lights != Lights::None, known.chain(listed).collect())
     }
 
     /// The colors and brightness the keyboard has now.

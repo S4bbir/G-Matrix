@@ -67,7 +67,7 @@ impl Window {
         theme::install(&ctx);
         ctx.enable_accesskit();
         let (service, inbox) = Handle::detached(snapshot);
-        let app = App::with_service(service, None, false, (page, tab));
+        let app = App::with_service(service, (page, tab));
         let mut w = Self { ctx, app, inbox, names: vec![], time: 0.0 };
         (0..3).for_each(|_| w.frame(vec![]));
         w
@@ -281,6 +281,8 @@ fn the_update_center_lists_what_asus_offers() {
     let has = |w: &Window, name: &str| w.names.iter().any(|(n, _)| n == name);
     assert!(has(&w, "BIOS 316") && has(&w, "Audio 6.1") && !has(&w, "NumberPad 17.0"));
     w.click("BIOS 316");
+    assert!(has(&w, "BIOS cannot be installed from here"), "this sample has no file");
+    w.click("OK");
     w.click("Show drivers for parts this laptop does not have");
     assert!(has(&w, "NumberPad 17.0"));
     w.click("Refresh");
@@ -288,6 +290,51 @@ fn the_update_center_lists_what_asus_offers() {
     *w.app.center.found.lock().unwrap() = Some((Err("No connection.".into()), None));
     w.frame(vec![]);
     assert!(!has(&w, "BIOS 316"));
+}
+
+#[test]
+fn an_update_is_installed_only_after_a_yes() {
+    use gmatrix::install::{Outcome, Stage};
+    let item = |title: &str, status| {
+        let mut item = Item::sample(title, "2.0", Some("1.0"), status);
+        (item.link, item.sha256) = ("https://dlcdnets.asus.com/a.exe".into(), "0".repeat(64));
+        item
+    };
+    let has = |w: &Window, name: &str| w.names.iter().any(|(n, _)| n == name);
+    let mut w = Window::open(Page::Settings, NONE, laptop());
+    w.click("Update Center");
+    let found = Updates { bios: vec![item("BIOS", Status::New)], drivers: vec![item("Audio", Status::New), item("Old", Status::Updated)] };
+    *w.app.center.found.lock().unwrap() = Some((Ok(found), None));
+    (0..3).for_each(|_| w.frame(vec![]));
+    let job = w.app.center.job.clone();
+    w.click("Audio 2.0");
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "Update Audio now?") && job.lock().unwrap().is_none());
+    w.click("Cancel");
+    assert!(job.lock().unwrap().is_none(), "a no downloads nothing");
+    // A BIOS needs the charger.
+    w.app.service.edit(|s| (s.battery.plugged_in, s.battery.percent) = (false, Some(90)));
+    w.click("BIOS 2.0");
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(!has(&w, "Update now"));
+    w.click("OK");
+    w.app.service.edit(|s| s.battery.plugged_in = true);
+    w.click("BIOS 2.0");
+    (0..3).for_each(|_| w.frame(vec![]));
+    w.click("Update now");
+    assert_eq!(job.lock().unwrap().as_ref().unwrap().item.title, "BIOS");
+    job.lock().unwrap().as_mut().unwrap().stage = Some(Stage::Downloading(1 << 20, Some(2 << 20)));
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "1.0 MB of 2.0 MB") && has(&w, "Stop"));
+    w.click("Audio 2.0");
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "One update at a time"));
+    w.click("OK");
+    job.lock().unwrap().as_mut().unwrap().result = Some(Ok(Outcome::Finished));
+    (0..3).for_each(|_| w.frame(vec![]));
+    assert!(has(&w, "Restart now"));
+    w.click("Close");
+    assert!(job.lock().unwrap().is_none() && w.sent().is_empty());
 }
 
 #[test]

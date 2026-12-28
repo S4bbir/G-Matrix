@@ -1,6 +1,6 @@
 //! The built-in screen: which GPU runs it, and its refresh rate.
 use crate::Result;
-use std::{mem, ptr};
+use std::{mem, ptr, sync::Mutex};
 use windows_sys::Win32::{Devices::Display::*, Foundation::ERROR_SUCCESS, Graphics::Gdi::*};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -98,9 +98,20 @@ fn mode(device: &[u16], index: u32) -> Option<DEVMODEW> {
 }
 
 pub fn panel() -> Option<Panel> {
+    /// Listing all modes takes the graphics driver long enough to be felt, so it is done once for each screen, chip and size.
+    static LAST: Mutex<Option<Panel>> = Mutex::new(None);
     let device = built_in_name()?;
     let w = wide(&device);
     let now = mode(&w, ENUM_CURRENT_SETTINGS)?;
+    let adapter = adapter_name(&device).unwrap_or_default();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = &mut *last
+        && (&p.device, &p.adapter, p.width, p.height) == (&device, &adapter, now.dmPelsWidth, now.dmPelsHeight)
+        && p.rates.contains(&now.dmDisplayFrequency)
+    {
+        p.hz = now.dmDisplayFrequency;
+        return Some(p.clone());
+    }
     let mut rates: Vec<u32> = (0..)
         .map_while(|i| mode(&w, i))
         .filter(|m| m.dmPelsWidth == now.dmPelsWidth && m.dmPelsHeight == now.dmPelsHeight)
@@ -108,14 +119,15 @@ pub fn panel() -> Option<Panel> {
         .collect();
     rates.sort_unstable();
     rates.dedup();
-    Some(Panel {
-        adapter: adapter_name(&device).unwrap_or_default(),
+    *last = Some(Panel {
+        adapter,
         width: now.dmPelsWidth,
         height: now.dmPelsHeight,
         hz: now.dmDisplayFrequency,
         rates,
         device,
-    })
+    });
+    last.clone()
 }
 
 /// Whether the built-in screen runs on the dedicated GPU. `None` if Windows cannot say.

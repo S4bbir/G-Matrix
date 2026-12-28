@@ -40,16 +40,12 @@ fn main() -> eframe::Result {
         }
     }
     let page = args.iter().find_map(|a| ui::start_page(a.strip_prefix("--page=")?)).unwrap_or(ui::HOME);
-    let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("GMatrix")
-            .with_inner_size([1280.0, 764.0])
-            .with_min_inner_size([1000.0, 600.0])
-            .with_visible(!has("--tray"))
-            .with_icon(IconData { rgba: icon::rgba(64), width: 64, height: 64 }),
-        ..Default::default()
-    };
-    let result = eframe::run_native("GMatrix", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, read_only, calls, has("--tray"), page)))));
+    let window = ViewportBuilder::default()
+        .with_title("GMatrix")
+        .with_inner_size([1280.0, 764.0])
+        .with_min_inner_size([1000.0, 600.0])
+        .with_icon(IconData { rgba: icon::rgba(64), width: 64, height: 64 });
+    let result = ui::tray::run(window, read_only, calls, has("--tray"), page);
     if let Err(e) = &result {
         // Without this the program would just vanish.
         rfd::MessageDialog::new()

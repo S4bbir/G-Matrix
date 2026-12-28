@@ -16,6 +16,7 @@ pub mod gpu;
 pub mod graphics_memory;
 pub mod hid;
 pub mod input;
+pub mod install;
 pub mod lamps;
 pub mod laptop;
 pub mod library;
